@@ -1,0 +1,20 @@
+# Secrets: .env, .env.local, … in any folder
+.env*
+
+# Rust (backend/)
+backend/target/
+
+# Next.js (frontend/)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/coverage/
+frontend/next-env.d.ts
+*.tsbuildinfo
+.vercel
+
+# Misc
+.DS_Store
+*.pem
+npm-debug.log*
