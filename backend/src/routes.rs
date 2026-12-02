@@ -1,15 +1,12 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
-use diesel::prelude::*;
-use diesel_async::RunQueryDsl; // must be diesel_async's RunQueryDsl, not diesel's
 use serde::Serialize;
+use sqlx::PgPool;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
-    db::DbPool,
     error::AppResult,
     models::{NewUser, User},
-    schema::users,
 };
 
 #[derive(OpenApi)]
@@ -23,7 +20,7 @@ use crate::{
 )]
 struct ApiDoc;
 
-pub fn router(pool: DbPool) -> Router {
+pub fn router(pool: PgPool) -> Router {
     let v1 = Router::new()
         .route("/", get(root))
         .route("/health", get(health))
@@ -65,14 +62,8 @@ struct Health {
         (status = 503, description = "Database is unreachable", body = Health),
     )
 )]
-async fn health(State(pool): State<DbPool>) -> (StatusCode, Json<Health>) {
-    let db_ok = match pool.get().await {
-        Ok(mut conn) => diesel::sql_query("SELECT 1")
-            .execute(&mut conn)
-            .await
-            .is_ok(),
-        Err(_) => false,
-    };
+async fn health(State(pool): State<PgPool>) -> (StatusCode, Json<Health>) {
+    let db_ok = sqlx::query("SELECT 1").execute(&pool).await.is_ok();
 
     if db_ok {
         (
@@ -103,13 +94,11 @@ async fn health(State(pool): State<DbPool>) -> (StatusCode, Json<Health>) {
         (status = 500, description = "Internal server error"),
     )
 )]
-async fn list_users(State(pool): State<DbPool>) -> AppResult<Json<Vec<User>>> {
-    let mut conn = pool.get().await?;
-    let all = users::table
-        .select(User::as_select())
-        .load(&mut conn)
+async fn list_users(State(pool): State<PgPool>) -> AppResult<Json<Vec<User>>> {
+    let users = sqlx::query_as::<_, User>("SELECT id, name, email FROM users ORDER BY id")
+        .fetch_all(&pool)
         .await?;
-    Ok(Json(all))
+    Ok(Json(users))
 }
 
 /// Create a user
@@ -125,14 +114,15 @@ async fn list_users(State(pool): State<DbPool>) -> AppResult<Json<Vec<User>>> {
     )
 )]
 async fn create_user(
-    State(pool): State<DbPool>,
+    State(pool): State<PgPool>,
     Json(new_user): Json<NewUser>,
 ) -> AppResult<(StatusCode, Json<User>)> {
-    let mut conn = pool.get().await?;
-    let user = diesel::insert_into(users::table)
-        .values(&new_user)
-        .returning(User::as_returning())
-        .get_result(&mut conn)
-        .await?;
+    let user = sqlx::query_as::<_, User>(
+        "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id, name, email",
+    )
+    .bind(&new_user.name)
+    .bind(&new_user.email)
+    .fetch_one(&pool)
+    .await?;
     Ok((StatusCode::CREATED, Json(user)))
 }

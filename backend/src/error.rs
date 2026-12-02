@@ -2,8 +2,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use diesel::result::{DatabaseErrorKind, Error as DieselError};
-use diesel_async::pooled_connection::deadpool::PoolError;
 
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -24,17 +22,11 @@ impl IntoResponse for AppError {
     }
 }
 
-impl From<DieselError> for AppError {
-    fn from(e: DieselError) -> Self {
-        match e {
-            DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _) => AppError::Conflict,
-            e => AppError::Internal(e.to_string()),
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => AppError::Conflict,
+            _ => AppError::Internal(e.to_string()),
         }
-    }
-}
-
-impl From<PoolError> for AppError {
-    fn from(e: PoolError) -> Self {
-        AppError::Internal(e.to_string())
     }
 }

@@ -46,8 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      # Builds the image, starts Postgres, runs migrations, then starts the API.
-      # Fails here if the Dockerfile or a migration is broken.
+      # Builds the images, starts Postgres, then the API (which applies migrations on startup).
+      # A broken migration makes the API exit, so the health check below fails.
       - run: docker compose up -d --build
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/api/v1/health
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/
