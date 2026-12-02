@@ -67,16 +67,28 @@ struct Health {
 )]
 async fn health(State(pool): State<DbPool>) -> (StatusCode, Json<Health>) {
     let db_ok = match pool.get().await {
-        Ok(mut conn) => diesel::sql_query("SELECT 1").execute(&mut conn).await.is_ok(),
+        Ok(mut conn) => diesel::sql_query("SELECT 1")
+            .execute(&mut conn)
+            .await
+            .is_ok(),
         Err(_) => false,
     };
 
     if db_ok {
-        (StatusCode::OK, Json(Health { status: "ok", database: "up" }))
+        (
+            StatusCode::OK,
+            Json(Health {
+                status: "ok",
+                database: "up",
+            }),
+        )
     } else {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(Health { status: "error", database: "down" }),
+            Json(Health {
+                status: "error",
+                database: "down",
+            }),
         )
     }
 }
