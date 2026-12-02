@@ -2,6 +2,8 @@ use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl; // must be diesel_async's RunQueryDsl, not diesel's
 use serde::Serialize;
+use utoipa::{OpenApi, ToSchema};
+use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
     db::DbPool,
@@ -9,6 +11,17 @@ use crate::{
     models::{NewUser, User},
     schema::users,
 };
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "Unified LLM API", version = "1.0.0"),
+    paths(root, health, list_users, create_user),
+    tags(
+        (name = "system", description = "Service info and health"),
+        (name = "users", description = "User management"),
+    )
+)]
+struct ApiDoc;
 
 pub fn router(pool: DbPool) -> Router {
     let v1 = Router::new()
@@ -20,20 +33,38 @@ pub fn router(pool: DbPool) -> Router {
     Router::new()
         .route("/", get(root))
         .nest("/api/v1", v1)
+        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
 }
 
-// GET /api/v1
+/// Welcome message
+#[utoipa::path(
+    get,
+    path = "/api/v1",
+    tag = "system",
+    responses((status = 200, description = "Welcome text", body = String, content_type = "text/plain"))
+)]
 async fn root() -> &'static str {
     "Welcome to the Unified LLM API"
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct Health {
+    #[schema(example = "ok")]
     status: &'static str,
+    #[schema(example = "up")]
     database: &'static str,
 }
 
-// GET /api/v1/health -> 200 when the DB answers, 503 otherwise
+/// Health check: 200 when the database answers, 503 otherwise
+#[utoipa::path(
+    get,
+    path = "/api/v1/health",
+    tag = "system",
+    responses(
+        (status = 200, description = "App and database are healthy", body = Health),
+        (status = 503, description = "Database is unreachable", body = Health),
+    )
+)]
 async fn health(State(pool): State<DbPool>) -> (StatusCode, Json<Health>) {
     let db_ok = match pool.get().await {
         Ok(mut conn) => diesel::sql_query("SELECT 1").execute(&mut conn).await.is_ok(),
@@ -50,7 +81,16 @@ async fn health(State(pool): State<DbPool>) -> (StatusCode, Json<Health>) {
     }
 }
 
-// GET /api/v1/users
+/// List all users
+#[utoipa::path(
+    get,
+    path = "/api/v1/users",
+    tag = "users",
+    responses(
+        (status = 200, description = "All users", body = Vec<User>),
+        (status = 500, description = "Internal server error"),
+    )
+)]
 async fn list_users(State(pool): State<DbPool>) -> AppResult<Json<Vec<User>>> {
     let mut conn = pool.get().await?;
     let all = users::table
@@ -60,7 +100,18 @@ async fn list_users(State(pool): State<DbPool>) -> AppResult<Json<Vec<User>>> {
     Ok(Json(all))
 }
 
-// POST /api/v1/users
+/// Create a user
+#[utoipa::path(
+    post,
+    path = "/api/v1/users",
+    tag = "users",
+    request_body = NewUser,
+    responses(
+        (status = 201, description = "User created", body = User),
+        (status = 409, description = "Email already exists", body = String, content_type = "text/plain"),
+        (status = 500, description = "Internal server error"),
+    )
+)]
 async fn create_user(
     State(pool): State<DbPool>,
     Json(new_user): Json<NewUser>,
