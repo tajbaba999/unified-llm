@@ -35,14 +35,21 @@ export function LoginForm({
           <Field>
             <div className="flex items-center">
               <FieldLabel htmlFor="password">Password</FieldLabel>
-              {/* Disabled until there is a password reset flow */}
+              {/* Native popover: no self-service reset, admins reset passwords */}
               <button
                 type="button"
-                disabled
-                className="ml-auto text-sm text-muted-foreground disabled:opacity-50"
+                popoverTarget="forgot-password"
+                className="ml-auto text-sm text-muted-foreground hover:text-foreground"
               >
                 Forgot?
               </button>
+              <div
+                id="forgot-password"
+                popover="auto"
+                className="m-auto max-w-xs rounded-lg border bg-popover p-4 text-sm text-popover-foreground shadow-lg"
+              >
+                Ask your administrator to reset your password.
+              </div>
             </div>
             <Input
               id="password"
