@@ -1,7 +1,11 @@
+mod auth;
 mod db;
 mod error;
 mod models;
 mod routes;
+mod state;
+
+use state::AppState;
 
 #[tokio::main]
 async fn main() {
@@ -10,12 +14,25 @@ async fn main() {
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = db::init_pool(&database_url).await;
-    let app = routes::router(pool);
+    auth::bootstrap_admin(&pool).await;
+    auth::session::spawn_cleanup(pool.clone());
+
+    let state = AppState {
+        db: pool,
+        // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
+        cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
+        master_key_hash: std::env::var("MASTER_KEY")
+            .ok()
+            .filter(|k| !k.is_empty())
+            .map(|k| auth::sha256_hex(&k)),
+    };
+    let app = routes::router(state);
 
     // 0.0.0.0, not [::]: Docker containers often have IPv6 disabled, so binding [::] fails there.
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8000")
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8000".into());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
-        .expect("Failed to bind port 8000");
-    tracing::info!("🚀 Server running on port 8000");
+        .unwrap_or_else(|e| panic!("Failed to bind port {port}: {e}"));
+    tracing::info!("🚀 Server running on port {port}");
     axum::serve(listener, app).await.expect("Server error");
 }
