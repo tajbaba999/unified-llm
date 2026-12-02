@@ -18,7 +18,7 @@ services:
       retries: 10
 
   migrate:
-    build: .
+    build: ./backend
     image: unified-llm-api
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
@@ -29,7 +29,7 @@ services:
     restart: "no"
 
   api:
-    build: .
+    build: ./backend
     image: unified-llm-api
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm

@@ -6,16 +6,21 @@ on:
   pull_request:
 
 jobs:
-  rust:
-    name: Lint & test
+  backend:
+    name: Backend lint & test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
+        with:
+          workspaces: backend
+      - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
