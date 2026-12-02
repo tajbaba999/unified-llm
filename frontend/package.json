@@ -10,6 +10,8 @@
     "gen:api": "openapi-typescript http://localhost:8000/api-docs/openapi.json -o src/api/schema.ts"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-query-devtools": "^5.108.4",
     "next": "16.4.6",
     "openapi-fetch": "^0.17.0",
     "react": "19.3.0",

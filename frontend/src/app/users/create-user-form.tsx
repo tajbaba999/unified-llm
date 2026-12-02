@@ -1,28 +1,33 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { api } from "@/api/client";
+import { ApiError } from "@/api/client";
+import { useCreateUser } from "@/api/queries/users";
 
 export default function CreateUserForm() {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const createUser = useCreateUser();
 
-  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setError(null);
-    const res = await api
-      .POST("/api/v1/users", { body: { name, email } })
-      .catch(() => null);
-    if (!res) return setError("Could not reach the API");
-    if (res.response.status === 409) return setError("Email already exists");
-    if (!res.response.ok) return setError("Something went wrong");
-    setName("");
-    setEmail("");
-    router.refresh(); // re-runs the server component → list updates
+    createUser.mutate(
+      { name, email },
+      {
+        onSuccess: () => {
+          setName("");
+          setEmail("");
+        },
+      },
+    );
   }
+
+  const errorMessage =
+    createUser.error instanceof ApiError && createUser.error.status === 409
+      ? "Email already exists"
+      : createUser.error
+        ? "Something went wrong"
+        : null;
 
   return (
     <form onSubmit={onSubmit} className="flex flex-wrap gap-2">
@@ -41,10 +46,14 @@ export default function CreateUserForm() {
         onChange={(e) => setEmail(e.target.value)}
         required
       />
-      <button className="bg-black px-3 py-1 text-white" type="submit">
-        Add
+      <button
+        className="bg-black px-3 py-1 text-white disabled:opacity-50"
+        type="submit"
+        disabled={createUser.isPending}
+      >
+        {createUser.isPending ? "Adding…" : "Add"}
       </button>
-      {error && <p className="w-full text-red-600">{error}</p>}
+      {errorMessage && <p className="w-full text-red-600">{errorMessage}</p>}
     </form>
   );
 }
