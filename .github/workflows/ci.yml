@@ -19,6 +19,23 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
+  frontend:
+    name: Frontend lint & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
   docker:
     name: Docker build & smoke test
     runs-on: ubuntu-latest
@@ -28,5 +45,8 @@ jobs:
       # Fails here if the Dockerfile or a migration is broken.
       - run: docker compose up -d --build
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/api/v1/health
+      - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/
+      # The Next.js rewrite must reach the Rust API
+      - run: curl -fsS http://localhost:3000/api/v1/health
       - if: failure()
         run: docker compose logs
