@@ -47,13 +47,13 @@ export default function CreateUserForm() {
         required
       />
       <button
-        className="bg-black px-3 py-1 text-white disabled:opacity-50"
+        className="bg-primary px-3 py-1 text-primary-foreground disabled:opacity-50"
         type="submit"
         disabled={createUser.isPending}
       >
         {createUser.isPending ? "Adding…" : "Add"}
       </button>
-      {errorMessage && <p className="w-full text-red-600">{errorMessage}</p>}
+      {errorMessage && <p className="w-full text-destructive">{errorMessage}</p>}
     </form>
   );
 }
