@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:17
+    container_name: unified-llm-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: unified_llm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d unified_llm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    image: unified-llm-api
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
+    command: ["diesel", "migration", "run", "--migration-dir", "/app/migrations"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    image: unified-llm-api
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
+      RUST_LOG: info
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pgdata:
