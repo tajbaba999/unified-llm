@@ -18,6 +18,17 @@ export class ApiError extends Error {
   }
 }
 
+/** A message to show for a failed request. 400 bodies are the server's explanation. */
+export function errorMessage(error: unknown, conflict = "That already exists."): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400) return error.message;
+    if (error.status === 403) return "You don't have permission to do that.";
+    if (error.status === 404) return "It no longer exists. Refresh and try again.";
+    if (error.status === 409) return conflict;
+  }
+  return "Something went wrong. Please try again.";
+}
+
 /** Turn an openapi-fetch result into data, or throw ApiError (what TanStack Query expects). */
 export async function unwrap<T>(
   request: Promise<{ data?: T; error?: unknown; response: Response }>,
