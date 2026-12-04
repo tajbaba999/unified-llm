@@ -1,5 +1,12 @@
+"use client"
+
+import { useState, type FormEvent } from "react"
+import { useRouter } from "next/navigation"
 import { KeyRound } from "lucide-react"
 import { cn } from "cn"
+
+import { ApiError, errorMessage } from "@/api/client"
+import { useLogin } from "@/api/queries/auth"
 
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -9,6 +16,22 @@ export function LoginForm({
   className,
   ...props
 }: React.ComponentProps<"div">) {
+  const router = useRouter()
+  const login = useLogin()
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    login.mutate(
+      { email, password },
+      {
+        onSuccess: () =>
+          router.replace(safeNext(new URLSearchParams(window.location.search).get("next"))),
+      },
+    )
+  }
+
   return (
     <div className={cn("flex flex-col gap-8", className)} {...props}>
       <div className="flex flex-col gap-2 text-center">
@@ -17,9 +40,9 @@ export function LoginForm({
           Welcome back! Please enter your details.
         </p>
       </div>
-      {/* No `name` attributes until this posts to the auth API:
-          a plain browser submit would put the password in the URL. */}
-      <form>
+      {/* Controlled inputs without `name`: even a submit before JavaScript loads
+          can't put the password in the URL. */}
+      <form onSubmit={onSubmit}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
@@ -29,6 +52,8 @@ export function LoginForm({
               autoComplete="username"
               placeholder="you@company.com"
               className="h-10"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               required
             />
           </Field>
@@ -57,11 +82,20 @@ export function LoginForm({
               autoComplete="current-password"
               placeholder="••••••••"
               className="h-10"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
               required
             />
           </Field>
-          <Button type="submit" className="h-10 w-full">
-            Sign in
+          {login.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {login.error instanceof ApiError && login.error.status === 401
+                ? "Invalid email or password."
+                : errorMessage(login.error)}
+            </p>
+          )}
+          <Button type="submit" className="h-10 w-full" disabled={login.isPending}>
+            {login.isPending ? "Signing in…" : "Sign in"}
           </Button>
           <div className="flex items-center gap-4 text-sm text-muted-foreground">
             <span className="flex-1 border-t border-dashed border-muted-foreground/40" />
@@ -80,4 +114,11 @@ export function LoginForm({
       </p>
     </div>
   )
+}
+
+/** Where to go after login: only paths on this site ("/keys"), never "//evil.com" or "/\\evil.com". */
+function safeNext(next: string | null): string {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")
+    ? next
+    : "/"
 }

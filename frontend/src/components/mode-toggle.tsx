@@ -12,7 +12,7 @@ export function ModeToggle() {
     <Button
       variant="outline"
       size="icon"
-      className="fixed top-4 right-4"
+      className="fixed top-3 right-4 z-20"
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
     >
       {/* Icon is picked by CSS, so server and client render the same markup */}
