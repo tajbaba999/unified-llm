@@ -10,6 +10,7 @@ edition = "2024"
 ullm-core = { path = "crates/core" }
 ullm-gateway = { path = "crates/gateway" }
 
+argon2 = "0.5"
 axum = "0.8.9"
 chrono = { version = "0.4.45", features = ["serde"] }
 dotenvy = "0.15.7"
