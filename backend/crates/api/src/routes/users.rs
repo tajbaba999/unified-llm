@@ -38,7 +38,9 @@ pub async fn create_user(
     p.require(Permission::UsersWrite)?;
     let (name, email) = (body.name.trim(), body.email.trim());
     if name.is_empty() || !email.contains('@') {
-        return Err(AppError::BadRequest("Name and a valid email are required".into()));
+        return Err(AppError::BadRequest(
+            "Name and a valid email are required".into(),
+        ));
     }
     let hash = password::hash(&body.password)?;
     let role = body.role.unwrap_or(Role::InternalUser);
@@ -48,10 +50,21 @@ pub async fn create_user(
          VALUES ($1, $2, $3, $4, $5) RETURNING {USER_COLS}"
     );
     let user = sqlx::query_as::<_, User>(&sql)
-        .bind(name).bind(email).bind(hash).bind(role).bind(body.max_budget)
+        .bind(name)
+        .bind(email)
+        .bind(hash)
+        .bind(role)
+        .bind(body.max_budget)
         .fetch_one(&db)
         .await?;
-    audit::record(&db, &p, "user.create", format!("user:{}", user.id), json!({ "email": email, "role": role })).await;
+    audit::record(
+        &db,
+        &p,
+        "user.create",
+        format!("user:{}", user.id),
+        json!({ "email": email, "role": role }),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(user)))
 }
 
@@ -66,12 +79,15 @@ pub async fn update_user(
     Json(body): Json<UpdateUser>,
 ) -> AppResult<Json<User>> {
     p.require(Permission::UsersWrite)?;
-    let details = json!({ "role": body.role, "is_active": body.is_active, "max_budget": body.max_budget });
+    let details =
+        json!({ "role": body.role, "is_active": body.is_active, "max_budget": body.max_budget });
     let access_changed = body.role.is_some() || body.is_active == Some(false);
 
     let mut tx = db.begin().await?;
     // One admin change at a time, so two admins can't demote each other at once
-    sqlx::query("SELECT pg_advisory_xact_lock(7531)").execute(&mut *tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(7531)")
+        .execute(&mut *tx)
+        .await?;
 
     let was_admin: bool =
         sqlx::query_scalar("SELECT role = 'proxy_admin' AND is_active FROM users WHERE id = $1")
@@ -86,22 +102,32 @@ pub async fn update_user(
          WHERE id = $1 RETURNING {USER_COLS}"
     );
     let user = sqlx::query_as::<_, User>(&sql)
-        .bind(id).bind(body.name).bind(body.role).bind(body.is_active).bind(body.max_budget)
+        .bind(id)
+        .bind(body.name)
+        .bind(body.role)
+        .bind(body.is_active)
+        .bind(body.max_budget)
         .fetch_one(&mut *tx)
         .await?;
 
     if was_admin {
-        let admins: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM users WHERE is_active AND role = 'proxy_admin'")
-                .fetch_one(&mut *tx)
-                .await?;
+        let admins: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM users WHERE is_active AND role = 'proxy_admin'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
         if admins == 0 {
-            return Err(AppError::BadRequest("At least one active proxy_admin must remain".into()));
+            return Err(AppError::BadRequest(
+                "At least one active proxy_admin must remain".into(),
+            ));
         }
     }
     if access_changed {
         // New role or deactivated: end their sessions so it applies right away
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
 

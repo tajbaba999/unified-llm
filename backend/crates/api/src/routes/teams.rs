@@ -16,8 +16,7 @@ use crate::{
     models::{AddMember, NewTeam, Team, TeamMember, UpdateTeam},
 };
 
-const TEAM_COLS: &str =
-    "t.id, t.name, t.models, t.max_budget, t.spend, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at";
+const TEAM_COLS: &str = "t.id, t.name, t.models, t.max_budget, t.spend, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at";
 
 /// Proxy admins, or the team's own team_admins
 async fn require_team_manager(db: &PgPool, p: &Principal, team_id: i64) -> AppResult<()> {
@@ -39,7 +38,10 @@ pub async fn list_teams(State(db): State<PgPool>, p: Principal) -> AppResult<Jso
             "SELECT {TEAM_COLS} FROM teams t JOIN team_members m ON m.team_id = t.id
              WHERE m.user_id = $1 ORDER BY t.name"
         );
-        sqlx::query_as::<_, Team>(&sql).bind(p.user_id).fetch_all(&db).await?
+        sqlx::query_as::<_, Team>(&sql)
+            .bind(p.user_id)
+            .fetch_all(&db)
+            .await?
     };
     Ok(Json(teams))
 }
@@ -69,7 +71,14 @@ pub async fn create_team(
         .bind(body.tpm_limit)
         .fetch_one(&db)
         .await?;
-    audit::record(&db, &p, "team.create", format!("team:{}", team.id), json!({ "name": name })).await;
+    audit::record(
+        &db,
+        &p,
+        "team.create",
+        format!("team:{}", team.id),
+        json!({ "name": name }),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(team)))
 }
 
@@ -83,7 +92,8 @@ pub async fn update_team(
     Json(body): Json<UpdateTeam>,
 ) -> AppResult<Json<Team>> {
     p.require(Permission::TeamsWrite)?;
-    let details = json!({ "models": body.models, "max_budget": body.max_budget, "blocked": body.blocked });
+    let details =
+        json!({ "models": body.models, "max_budget": body.max_budget, "blocked": body.blocked });
     let sql = format!(
         "UPDATE teams AS t SET name = COALESCE($2, name), models = COALESCE($3, models),
              max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
@@ -91,8 +101,13 @@ pub async fn update_team(
          WHERE id = $1 RETURNING {TEAM_COLS}"
     );
     let team = sqlx::query_as::<_, Team>(&sql)
-        .bind(id).bind(body.name).bind(body.models).bind(body.max_budget)
-        .bind(body.rpm_limit).bind(body.tpm_limit).bind(body.blocked)
+        .bind(id)
+        .bind(body.name)
+        .bind(body.models)
+        .bind(body.max_budget)
+        .bind(body.rpm_limit)
+        .bind(body.tpm_limit)
+        .bind(body.blocked)
         .fetch_optional(&db)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -142,7 +157,14 @@ pub async fn add_member(
     .bind(role)
     .execute(&db)
     .await?;
-    audit::record(&db, &p, "team.member_add", format!("team:{id}"), json!({ "user_id": body.user_id, "role": role })).await;
+    audit::record(
+        &db,
+        &p,
+        "team.member_add",
+        format!("team:{id}"),
+        json!({ "user_id": body.user_id, "role": role }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -164,6 +186,13 @@ pub async fn remove_member(
     if removed == 0 {
         return Err(AppError::NotFound);
     }
-    audit::record(&db, &p, "team.member_remove", format!("team:{id}"), json!({ "user_id": user_id })).await;
+    audit::record(
+        &db,
+        &p,
+        "team.member_remove",
+        format!("team:{id}"),
+        json!({ "user_id": user_id }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -5,14 +5,16 @@ pub mod session;
 use std::{
     collections::HashMap,
     sync::{Mutex, MutexGuard},
-    time::{Duration, Instant}
+    time::{Duration, Instant},
 };
 
 use sqlx::PgPool;
 use ullm_core::{
-    error::{AppError, AppResult}
+    error::{AppError, AppResult},
+    permissions::TeamRole,
 };
 
+pub use principal::Principal;
 
 /// When there is no active proxy_admin, create (or promote) `ADMIN_EMAIL` with `ADMIN_PASSWORD`.
 pub async fn bootstrap_admin(db: &PgPool) {
@@ -24,8 +26,13 @@ pub async fn bootstrap_admin(db: &PgPool) {
     if admins > 0 {
         return;
     }
-    let (Ok(email), Ok(pw)) = (std::env::var("ADMIN_EMAIL"), std::env::var("ADMIN_PASSWORD")) else {
-        tracing::warn!("No active admin: set ADMIN_EMAIL and ADMIN_PASSWORD, or create one with ULLM_MASTER_KEY");
+    let (Ok(email), Ok(pw)) = (
+        std::env::var("ADMIN_EMAIL"),
+        std::env::var("ADMIN_PASSWORD"),
+    ) else {
+        tracing::warn!(
+            "No active admin: set ADMIN_EMAIL and ADMIN_PASSWORD, or create one with ULLM_MASTER_KEY"
+        );
         return;
     };
     let hash = password::hash(&pw).expect("ADMIN_PASSWORD needs at least 12 characters");
@@ -44,16 +51,23 @@ pub async fn bootstrap_admin(db: &PgPool) {
 
 /// The caller's role in a team, if they're on it.
 pub async fn team_role(db: &PgPool, p: &Principal, team_id: i64) -> AppResult<Option<TeamRole>> {
-    let Some(user_id) = p.user_id else { return Ok(None) };
-    Ok(sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
-        .bind(team_id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await?)
+    let Some(user_id) = p.user_id else {
+        return Ok(None);
+    };
+    Ok(
+        sqlx::query_scalar("SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2")
+            .bind(team_id)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?,
+    )
 }
 
 pub async fn is_team_admin(db: &PgPool, p: &Principal, team_id: i64) -> AppResult<bool> {
-    Ok(matches!(team_role(db, p, team_id).await?, Some(TeamRole::TeamAdmin)))
+    Ok(matches!(
+        team_role(db, p, team_id).await?,
+        Some(TeamRole::TeamAdmin)
+    ))
 }
 
 const MAX_FAILURES: u32 = 5;
@@ -81,7 +95,10 @@ impl LoginLimiter {
     }
 
     pub fn failed(&self, email: &str) {
-        self.lock().entry(email.to_string()).or_insert((Instant::now(), 0)).1 += 1;
+        self.lock()
+            .entry(email.to_string())
+            .or_insert((Instant::now(), 0))
+            .1 += 1;
     }
 
     pub fn succeeded(&self, email: &str) {

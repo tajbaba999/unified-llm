@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifer,
+    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
     password_hash::{SaltString, rand_core::OsRng},
 };
 
@@ -11,7 +11,9 @@ pub const MIN_LENGTH: usize = 12;
 
 pub fn hash(password: &str) -> AppResult<String> {
     if password.chars().count() < MIN_LENGTH {
-        return Err(AppError::BadRequest(format!("Passwords need at least {MIN_LENGTH} characters")));
+        return Err(AppError::BadRequest(format!(
+            "Passwords need at least {MIN_LENGTH} characters"
+        )));
     }
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
@@ -27,7 +29,10 @@ static DUMMY_HASH: LazyLock<String> =
 
 pub fn verify(password: &str, stored: Option<&str>) -> bool {
     let hash = stored.unwrap_or(DUMMY_HASH.as_str());
-    let matches = PasswordHash::new(hash)
-        .is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok());
+    let matches = PasswordHash::new(hash).is_ok_and(|h| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &h)
+            .is_ok()
+    });
     matches && stored.is_some()
 }

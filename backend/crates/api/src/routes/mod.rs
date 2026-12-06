@@ -1,13 +1,24 @@
+mod auth;
+mod keys;
+mod teams;
 mod users;
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{delete, get, patch, post},
+};
 use serde::Serialize;
 use sqlx::PgPool;
 use ullm_gateway::GatewayState;
-use utoipa::{Modify, OpenApi, ToSchema};
+use utoipa::{
+    Modify, OpenApi, ToSchema,
+    openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
+};
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::state::AppState;
+use crate::{auth::session, state::AppState};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -20,6 +31,7 @@ use crate::state::AppState;
         keys::list_keys, keys::create_key, keys::update_key, keys::delete_key,
         keys::block_key, keys::unblock_key,
     ),
+    modifiers(&SecuritySchemes),
     tags(
         (name = "system", description = "Service info and health"),
         (name = "auth", description = "Sign in (cookie `ullm_session`) or send `Authorization: Bearer <master key>`"),
@@ -32,17 +44,19 @@ struct ApiDoc;
 
 struct SecuritySchemes;
 
-impl Modify for SecuritySchemes{
+impl Modify for SecuritySchemes {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let c =openapi.components.get_or_insert_with(Default::default);
+        let c = openapi.components.get_or_insert_with(Default::default);
         c.add_security_scheme(
             "session",
-             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(session::COOKIE_NAME))),
-            );
-        c.add_security_scheme("bearer", SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(session::COOKIE_NAME))),
+        );
+        c.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
     }
 }
-
 
 /// The admin API plus the LLM gateway (`/v1/*`), which brings its own state.
 pub fn router(state: AppState, gateway: GatewayState) -> Router {
@@ -57,13 +71,22 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route("/users/{id}", patch(users::update_user))
         .route("/teams", get(teams::list_teams).post(teams::create_team))
         .route("/teams/{id}", patch(teams::update_team))
-        .route("/teams/{id}/members", get(teams::list_members).post(teams::add_member))
-        .route("/teams/{id}/members/{user_id}", delete(teams::remove_member))
+        .route(
+            "/teams/{id}/members",
+            get(teams::list_members).post(teams::add_member),
+        )
+        .route(
+            "/teams/{id}/members/{user_id}",
+            delete(teams::remove_member),
+        )
         .route("/keys", get(keys::list_keys).post(keys::create_key))
-        .route("/keys/{id}", patch(keys::update_key).delete(keys::delete_key))
+        .route(
+            "/keys/{id}",
+            patch(keys::update_key).delete(keys::delete_key),
+        )
         .route("/keys/{id}/block", post(keys::block_key))
         .route("/keys/{id}/unblock", post(keys::unblock_key));
-    
+
     Router::new()
         .route("/", get(root))
         .nest("/api/v1", v1)

@@ -1,3 +1,5 @@
+mod audit;
+mod auth;
 mod models;
 mod routes;
 mod state;
@@ -14,15 +16,16 @@ async fn main() {
     let master_key_hash = tokens::master_key_hash_from_env();
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = db::init_pool(&database_url).await;
-    // TODO: once crates/api/src/auth exists, call auth::bootstrap_admin(&pool) and
-    // auth::session::spawn_cleanup(pool.clone()) here.
+    auth::bootstrap_admin(&pool).await;
+    auth::session::spawn_cleanup(pool.clone());
 
     let gateway = GatewayState::new(pool.clone(), master_key_hash.clone());
     let state = AppState {
         db: pool,
-        // Browsers ignore Secure cxookies over plain http, so http-only setups turn it off
+        // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
         cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
         master_key_hash,
+        login_limiter: Default::default(),
     };
     let app = routes::router(state, gateway);
 

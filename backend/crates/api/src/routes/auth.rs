@@ -39,16 +39,31 @@ pub async fn login(
     state.login_limiter.succeeded(&email);
 
     let token = session::create(&state.db, user_id).await?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, session::cookie(&token, state.cookie_secure))]))
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            session::cookie(&token, state.cookie_secure),
+        )],
+    ))
 }
 
 /// Sign out (ends this session)
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204, description = "Signed out")))]
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<impl IntoResponse> {
+pub async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<impl IntoResponse> {
     if let Some(token) = session::token_from(&headers) {
         session::delete(&state.db, token).await?;
     }
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, session::clear_cookie(state.cookie_secure))]))
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            session::clear_cookie(state.cookie_secure),
+        )],
+    ))
 }
 
 /// Who am I: role, permissions and teams (the dashboard shows only what this allows)
@@ -59,14 +74,19 @@ pub async fn me(State(db): State<PgPool>, p: Principal) -> AppResult<Json<Me>> {
     let permissions = p.role.permissions().to_vec();
     let Some(id) = p.user_id else {
         return Ok(Json(Me {
-            id: 0, name: "Master key".into(), email: String::new(),
-            role: p.role, permissions, teams: vec![],
+            id: 0,
+            name: "Master key".into(),
+            email: String::new(),
+            role: p.role,
+            permissions,
+            teams: vec![],
         }));
     };
-    let (name, email): (String, String) = sqlx::query_as("SELECT name, email FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_one(&db)
-        .await?;
+    let (name, email): (String, String) =
+        sqlx::query_as("SELECT name, email FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
     let teams = sqlx::query_as::<_, MyTeam>(
         "SELECT t.id, t.name, m.role FROM team_members m JOIN teams t ON t.id = m.team_id
          WHERE m.user_id = $1 ORDER BY t.name",
@@ -74,7 +94,14 @@ pub async fn me(State(db): State<PgPool>, p: Principal) -> AppResult<Json<Me>> {
     .bind(id)
     .fetch_all(&db)
     .await?;
-    Ok(Json(Me { id, name, email, role: p.role, permissions, teams }))
+    Ok(Json(Me {
+        id,
+        name,
+        email,
+        role: p.role,
+        permissions,
+        teams,
+    }))
 }
 
 /// Change your password (signs you out everywhere, including here)
@@ -86,11 +113,14 @@ pub async fn change_password(
     p: Principal,
     Json(body): Json<ChangePassword>,
 ) -> AppResult<StatusCode> {
-    let id = p.user_id.ok_or_else(|| AppError::BadRequest("The master key has no password".into()))?;
-    let current: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_one(&db)
-        .await?;
+    let id = p
+        .user_id
+        .ok_or_else(|| AppError::BadRequest("The master key has no password".into()))?;
+    let current: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
     if !password::verify(&body.current_password, current.as_deref()) {
         return Err(AppError::BadRequest("Current password is wrong".into()));
     }
@@ -98,9 +128,14 @@ pub async fn change_password(
 
     let mut tx = db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
-        .bind(id).bind(new_hash).execute(&mut *tx).await?;
+        .bind(id)
+        .bind(new_hash)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-        .bind(id).execute(&mut *tx).await?;
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -10,9 +10,8 @@ use ullm_core::{
 pub const COOKIE_NAME: &str = "ullm_session";
 const TTL_HOURS: i32 = 12;
 
-
 pub async fn create(db: &PgPool, user_id: i32) -> AppResult<String> {
-     let token = random_token();
+    let token = random_token();
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at)
          VALUES ($1, $2, now() + make_interval(hours => $3))",

@@ -5,6 +5,7 @@ use axum::{
 
 pub type AppResult<T> = Result<T, AppError>;
 
+#[derive(Debug)]
 pub enum AppError {
     BadRequest(String),
     Unauthorized,

@@ -95,7 +95,7 @@ const KEY_QUERY: &str = "
 impl KeyRow {
     fn check(&self) -> Result<(), LlmError> {
         if self.blocked {
-            return Err(LlmError::forbidden("This is API key blocked."));
+            return Err(LlmError::forbidden("This API key is blocked"));
         }
 
         if self.expires_at.is_some_and(|t| t <= Utc::now()) {

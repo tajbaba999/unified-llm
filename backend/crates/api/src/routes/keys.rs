@@ -36,10 +36,10 @@ async fn require_key_manager(db: &PgPool, p: &Principal, key_id: i64) -> AppResu
     if user_id.is_some_and(|u| p.is(u)) && p.has(Permission::KeysWriteOwn) {
         return Ok(());
     }
-    if let Some(team_id) = team_id {
-        if auth::is_team_admin(db, p, team_id).await? {
-            return Ok(());
-        }
+    if let Some(team_id) = team_id
+        && auth::is_team_admin(db, p, team_id).await?
+    {
+        return Ok(());
     }
     Err(AppError::Forbidden)
 }
@@ -74,7 +74,10 @@ pub async fn list_keys(State(db): State<PgPool>, p: Principal) -> AppResult<Json
                 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $1 AND role = 'team_admin')
              ORDER BY created_at DESC"
         );
-        sqlx::query_as::<_, ApiKey>(&sql).bind(p.user_id).fetch_all(&db).await?
+        sqlx::query_as::<_, ApiKey>(&sql)
+            .bind(p.user_id)
+            .fetch_all(&db)
+            .await?
     };
     Ok(Json(keys))
 }
@@ -92,11 +95,19 @@ pub async fn create_key(
         return Err(AppError::BadRequest("A key needs a name".into()));
     }
     if body.service_account && body.team_id.is_none() {
-        return Err(AppError::BadRequest("A service-account key needs a team_id".into()));
+        return Err(AppError::BadRequest(
+            "A service-account key needs a team_id".into(),
+        ));
     }
-    let user_id = if body.service_account { None } else { body.user_id.or(p.user_id) };
+    let user_id = if body.service_account {
+        None
+    } else {
+        body.user_id.or(p.user_id)
+    };
     if user_id.is_none() && body.team_id.is_none() {
-        return Err(AppError::BadRequest("A key needs an owner: a user, a team, or both".into()));
+        return Err(AppError::BadRequest(
+            "A key needs an owner: a user, a team, or both".into(),
+        ));
     }
     let for_self = user_id.is_some_and(|u| p.is(u));
     let admin = p.has(Permission::KeysWriteAll);
@@ -131,7 +142,11 @@ pub async fn create_key(
     let expires_at = match body.expires_in_days {
         None => None,
         Some(days @ 1..=3650) => Some(Utc::now() + Duration::days(days)),
-        Some(_) => return Err(AppError::BadRequest("expires_in_days must be 1 to 3650".into())),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "expires_in_days must be 1 to 3650".into(),
+            ));
+        }
     };
 
     let generated = tokens::generate_api_key();
@@ -154,9 +169,21 @@ pub async fn create_key(
         .fetch_one(&db)
         .await?;
 
-    audit::record(&db, &p, "key.create", format!("key:{}", api_key.id),
-        json!({ "user_id": user_id, "team_id": body.team_id, "prefix": generated.prefix })).await;
-    Ok((StatusCode::CREATED, Json(CreatedApiKey { key: generated.key, api_key })))
+    audit::record(
+        &db,
+        &p,
+        "key.create",
+        format!("key:{}", api_key.id),
+        json!({ "user_id": user_id, "team_id": body.team_id, "prefix": generated.prefix }),
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedApiKey {
+            key: generated.key,
+            api_key,
+        }),
+    ))
 }
 
 /// Change a key's name, models, budget or limits
@@ -186,18 +213,31 @@ pub async fn update_key(
          WHERE id = $1 RETURNING {KEY_COLS}"
     );
     let key = sqlx::query_as::<_, ApiKey>(&sql)
-        .bind(id).bind(body.name).bind(body.models).bind(body.max_budget)
-        .bind(body.rpm_limit).bind(body.tpm_limit)
+        .bind(id)
+        .bind(body.name)
+        .bind(body.models)
+        .bind(body.max_budget)
+        .bind(body.rpm_limit)
+        .bind(body.tpm_limit)
         .fetch_one(&db)
         .await?;
     audit::record(&db, &p, "key.update", format!("key:{id}"), details).await;
     Ok(Json(key))
 }
 
-async fn set_blocked(db: &PgPool, p: &Principal, id: i64, blocked: bool) -> AppResult<Json<ApiKey>> {
+async fn set_blocked(
+    db: &PgPool,
+    p: &Principal,
+    id: i64,
+    blocked: bool,
+) -> AppResult<Json<ApiKey>> {
     require_key_manager(db, p, id).await?;
     let sql = format!("UPDATE api_keys SET blocked = $2 WHERE id = $1 RETURNING {KEY_COLS}");
-    let key = sqlx::query_as::<_, ApiKey>(&sql).bind(id).bind(blocked).fetch_one(db).await?;
+    let key = sqlx::query_as::<_, ApiKey>(&sql)
+        .bind(id)
+        .bind(blocked)
+        .fetch_one(db)
+        .await?;
     let action = if blocked { "key.block" } else { "key.unblock" };
     audit::record(db, p, action, format!("key:{id}"), json!({})).await;
     Ok(Json(key))
@@ -206,23 +246,38 @@ async fn set_blocked(db: &PgPool, p: &Principal, id: i64, blocked: bool) -> AppR
 /// Block a key immediately (it stays listed and can be unblocked)
 #[utoipa::path(post, path = "/api/v1/keys/{id}/block", tag = "keys",
     params(("id" = i64, Path)), responses((status = 200, body = ApiKey)))]
-pub async fn block_key(State(db): State<PgPool>, p: Principal, Path(id): Path<i64>) -> AppResult<Json<ApiKey>> {
+pub async fn block_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiKey>> {
     set_blocked(&db, &p, id, true).await
 }
 
 /// Unblock a key
 #[utoipa::path(post, path = "/api/v1/keys/{id}/unblock", tag = "keys",
     params(("id" = i64, Path)), responses((status = 200, body = ApiKey)))]
-pub async fn unblock_key(State(db): State<PgPool>, p: Principal, Path(id): Path<i64>) -> AppResult<Json<ApiKey>> {
+pub async fn unblock_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiKey>> {
     set_blocked(&db, &p, id, false).await
 }
 
 /// Delete a key for good
 #[utoipa::path(delete, path = "/api/v1/keys/{id}", tag = "keys",
     params(("id" = i64, Path)), responses((status = 204, description = "Deleted")))]
-pub async fn delete_key(State(db): State<PgPool>, p: Principal, Path(id): Path<i64>) -> AppResult<StatusCode> {
+pub async fn delete_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
     require_key_manager(&db, &p, id).await?;
-    sqlx::query("DELETE FROM api_keys WHERE id = $1").bind(id).execute(&db).await?;
+    sqlx::query("DELETE FROM api_keys WHERE id = $1")
+        .bind(id)
+        .execute(&db)
+        .await?;
     audit::record(&db, &p, "key.delete", format!("key:{id}"), json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }

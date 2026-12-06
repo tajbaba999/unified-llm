@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use axum::extract::FromRef;
 use sqlx::PgPool;
+
+use crate::auth::LoginLimiter;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -8,7 +12,7 @@ pub struct AppState {
     pub cookie_secure: bool,
     /// SHA-256 of `ULLM_MASTER_KEY`, if set
     pub master_key_hash: Option<String>,
-    // TODO: add `pub login_limiter: Arc<auth::LoginLimiter>` once crates/api/src/auth exists
+    pub login_limiter: Arc<LoginLimiter>,
 }
 
 /// Lets handlers keep taking `State<PgPool>`.
