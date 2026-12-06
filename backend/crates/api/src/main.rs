@@ -20,7 +20,7 @@ async fn main() {
     let gateway = GatewayState::new(pool.clone(), master_key_hash.clone());
     let state = AppState {
         db: pool,
-        // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
+        // Browsers ignore Secure cxookies over plain http, so http-only setups turn it off
         cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
         master_key_hash,
     };
