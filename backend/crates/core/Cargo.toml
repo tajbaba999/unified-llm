@@ -5,11 +5,5 @@ edition.workspace = true
 
 [dependencies]
 axum.workspace = true
-serde.workspace = true
-sha2.workspace = true
 sqlx.workspace = true
 tracing.workspace = true
-utoipa.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
