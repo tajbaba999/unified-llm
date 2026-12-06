@@ -26,11 +26,17 @@ pub struct Model {
     get,
     path = "/v1/models",
     tag = "openai",
-    responses((status = 200, description = "Available models", body = ModelList))
-)]
-pub async fn list_models() -> Json<ModelList> {
+    responses(
+        (status = 200, description = "Models this key may use", body = ModelList),
+        (status = 401, description = "Missing, invalid or expired API key"),
+        (status = 403, description = "Key blocked, or its owner may not call models"),
+        (status = 429, description = "Budget used up or rate limit reached"),
+    )
+pub async fn list_models(key: KeyContext) -> Json<ModelList> {
+    // Replace with `state.llm.list_models().await` when the provider gateway lands
+    let all: Vec<Model> = vec![];
     Json(ModelList {
         object: "list",
-        data: vec![],
+        data: all.into_iter().filter(|m| key.allows_model(&m.id)).collect(),
     })
 }
