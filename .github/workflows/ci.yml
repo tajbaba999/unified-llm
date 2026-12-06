@@ -53,13 +53,5 @@ jobs:
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/
       # The Next.js rewrite must reach the Rust API
       - run: curl -fsS http://localhost:3000/api/v1/health
-      # Deny by default: user data needs a session
-      - run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/v1/users)" = 401
-      # The admin bootstrapped from docker-compose can sign in through the Next.js proxy
-      - run: |
-          curl -fsS -c jar -H 'content-type: application/json' \
-            -d '{"email":"admin@example.com","password":"admin-dev-password"}' \
-            http://localhost:3000/api/v1/auth/login
-          curl -fsS -b jar http://localhost:3000/api/v1/users
       - if: failure()
         run: docker compose logs

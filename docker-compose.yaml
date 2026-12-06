@@ -23,11 +23,6 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
       RUST_LOG: info
-      # Dev-only values: change them for any shared or production deployment
-      ADMIN_EMAIL: admin@example.com # created as admin on startup if there is no active admin
-      ADMIN_PASSWORD: admin-dev-password
-      MASTER_KEY: sk-master-dev-only # full access to /v1/*
-      COOKIE_SECURE: "false" # plain http on localhost; keep the default (true) behind HTTPS
     ports:
       - "8000:8000"
     depends_on:
