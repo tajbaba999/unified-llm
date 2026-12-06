@@ -5,14 +5,16 @@ use axum::{
     response::IntoResponse,
 };
 use sqlx::PgPool;
+use ullm_core::{
+    error::{AppError, AppResult},
+    permissions::Role,
+};
 
 use crate::{
     auth::{
         password,
-        permissions::Role,
         session::{self, CurrentUser},
     },
-    error::{AppError, AppResult},
     models::{ChangePassword, LoginRequest, Me},
     state::AppState,
 };

@@ -2,17 +2,13 @@ use axum::{
     extract::FromRequestParts,
     http::{header, request::Parts},
 };
-
-use super::{
-    permissions::{Permission, Role},
-    sha256_hex,
-};
-use crate::{
+use ullm_core::{
     error::{AppError, AppResult},
-    state::AppState,
+    permissions::{Permission, Role},
+    tokens::sha256_hex,
 };
 
-pub const KEY_PREFIX: &str = "sk-ullm-";
+use crate::GatewayState;
 
 /// A caller authenticated with `Authorization: Bearer <api key>` (or `MASTER_KEY`).
 pub struct ApiKeyAuth {
@@ -29,10 +25,10 @@ impl ApiKeyAuth {
     }
 }
 
-impl FromRequestParts<AppState> for ApiKeyAuth {
+impl FromRequestParts<GatewayState> for ApiKeyAuth {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
+    async fn from_request_parts(parts: &mut Parts, state: &GatewayState) -> AppResult<Self> {
         let key = parts
             .headers
             .get(header::AUTHORIZATION)

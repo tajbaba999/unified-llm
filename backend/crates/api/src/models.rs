@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::auth::permissions::{Permission, Role};
+use ullm_core::permissions::{Permission, Role};
 
 #[derive(sqlx::FromRow, Serialize, ToSchema)]
 pub struct User {
@@ -106,21 +106,4 @@ pub struct KeysQuery {
 #[serde(rename_all = "lowercase")]
 pub enum KeyScope {
     Mine,
-}
-
-/// OpenAI-compatible model list
-#[derive(Serialize, ToSchema)]
-pub struct ModelList {
-    #[schema(example = "list")]
-    pub object: &'static str,
-    pub data: Vec<Model>,
-}
-
-/// One model (none yet: the list fills in once model providers are configured)
-#[derive(Serialize, ToSchema)]
-pub struct Model {
-    pub id: String,
-    pub object: &'static str,
-    pub created: i64,
-    pub owned_by: String,
 }

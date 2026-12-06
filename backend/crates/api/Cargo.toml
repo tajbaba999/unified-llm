@@ -1,0 +1,20 @@
+[package]
+name = "ullm-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ullm-core.workspace = true
+ullm-gateway.workspace = true
+
+argon2.workspace = true
+axum.workspace = true
+chrono.workspace = true
+dotenvy.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+utoipa-swagger-ui.workspace = true

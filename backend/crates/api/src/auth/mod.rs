@@ -1,29 +1,18 @@
-pub mod api_key;
 pub mod password;
-pub mod permissions;
 pub mod session;
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-
-use permissions::{Permission, Role};
+use ullm_core::{
+    permissions::{Permission, Role},
+    tokens::hex,
+};
 
 /// 32 random bytes from the OS, hex-encoded (64 chars). Used for session tokens and API keys.
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     hex(&bytes)
-}
-
-/// What we store instead of a session token or API key. A fast hash is fine here (unlike
-/// passwords): the inputs are 256-bit random values, so there is nothing to brute-force.
-pub fn sha256_hex(value: &str) -> String {
-    hex(&Sha256::digest(value.as_bytes()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// When nobody can manage users yet, create (or promote) `ADMIN_EMAIL` as an admin with

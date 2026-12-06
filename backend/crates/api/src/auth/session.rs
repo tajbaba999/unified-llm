@@ -7,15 +7,14 @@ use axum::{
     response::Response,
 };
 use sqlx::PgPool;
-
-use super::{
-    permissions::{Permission, Role},
-    random_token, sha256_hex,
-};
-use crate::{
+use ullm_core::{
     error::{AppError, AppResult},
-    state::AppState,
+    permissions::{Permission, Role},
+    tokens::sha256_hex,
 };
+
+use super::random_token;
+use crate::state::AppState;
 
 pub const COOKIE_NAME: &str = "ullm_session";
 const SESSION_SECS: i64 = 12 * 60 * 60;

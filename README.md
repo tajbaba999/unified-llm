@@ -21,7 +21,7 @@ To run the whole stack in Docker instead: `docker compose up --build` (same dev 
 
 ## Roles
 
-Who may do what lives in one place: `backend/src/auth/permissions.rs`. The API checks permissions
+Who may do what lives in one place: `backend/crates/core/src/permissions.rs`. The API checks permissions
 (never roles) on every endpoint, and the dashboard shows only what `/api/v1/auth/me` says you may do.
 
 | Role   | Can |

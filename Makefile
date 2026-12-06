@@ -5,7 +5,7 @@
 # kills the whole process group instead.
 dev: db
 	@trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT; \
-	(cd backend && cargo run) & \
+	(cd backend && cargo run -p ullm-api) & \
 	(cd frontend && npm run dev) & \
 	wait
 
