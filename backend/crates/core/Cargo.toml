@@ -5,6 +5,11 @@ edition.workspace = true
 
 [dependencies]
 axum.workspace = true
+serde.workspace = true
 sqlx.workspace = true
+utoipa.workspace = true
 tracing.workspace = true
 argon2.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
