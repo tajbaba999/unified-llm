@@ -11,38 +11,50 @@ use ullm_core::{
 
 use crate::{GatewayState, error::LlmError};
 
-pub struct KeyContent {
+pub struct KeyContext {
     pub key_id: Option<i64>,
-    pub user_id: Option<i64>,
+    pub user_id: Option<i32>,
     pub team_id: Option<i64>,
     key_models: Vec<String>,
-    team_models: Vec<String>
+    team_models: Vec<String>,
 }
 
 impl KeyContext {
-    fn master() -> Self{
-        Self { key_id: None, user_id: None, team_id: None, key_models: vec![], team_models: vec![] }
+    fn master() -> Self {
+        Self {
+            key_id: None,
+            user_id: None,
+            team_id: None,
+            key_models: vec![],
+            team_models: vec![],
+        }
     }
 
     /// Empty list = no restriction. Entries may be exact (`openai/gpt-4o`),
     /// a whole provider (`openai/*`) or everything (`*`). A key can narrow its team's list, never widen it.
-    pub fn allowed_models(&self, model: &str) -> bool {
+    pub fn allows_model(&self, model: &str) -> bool {
         let allowed = |list: &[String]| {
-            list.is_empty() 
-            || list.iter().any(|m| {
-                m == model 
-                || m == "*" 
-                    || m.m.strip_suffix("/*").is_some_and(|provider|{
-                        model.strip_suffix(provider).is_some_and(|rest| rest.starts_with('/'))    
+            list.is_empty()
+                || list.iter().any(|m| {
+                    m == model
+                        || m == "*"
+                        || m.strip_suffix("/*").is_some_and(|provider| {
+                            model
+                                .strip_prefix(provider)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                        })
                 })
-            })
         };
         allowed(&self.key_models) && allowed(&self.team_models)
     }
 
     #[allow(dead_code)]
     pub fn required_model(&self, model: &str) -> Result<(), LlmError> {
-        if self.allowed_models(model) {Ok(())} else{ Err(Error::model_not_allowed(model)) }
+        if self.allows_model(model) {
+            Ok(())
+        } else {
+            Err(LlmError::model_not_allowed(model))
+        }
     }
 }
 
@@ -80,26 +92,29 @@ const KEY_QUERY: &str = "
     LEFT JOIN teams t ON t.id = k.team_id
     WHERE k.key_hash = $1";
 
-
 impl KeyRow {
     fn check(&self) -> Result<(), LlmError> {
         if self.blocked {
-            return Err(LlmError::forbidden("This is API key blocked."))
+            return Err(LlmError::forbidden("This is API key blocked."));
         }
 
-        if self.expires_at.is_some_and(|t| t <= Utc::now()){
-            return Err(LlmError::unauthorized("This API key has expired."))
+        if self.expires_at.is_some_and(|t| t <= Utc::now()) {
+            return Err(LlmError::unauthorized("This API key has expired."));
         }
 
         if self.user_id.is_some() {
-            if self.user_active != Some(true){
-                return Err(LlmError::unauthorized("This API key's owner is deactivated"))
+            if self.user_active != Some(true) {
+                return Err(LlmError::unauthorized(
+                    "This API key's owner is deactivated",
+                ));
             }
-            if !self.role.is_some_and(|r| r.has(Permission::ModelsUse)){
-                return Err(LlmError::forbidden("This API key's owner may not call models"))
+            if !self.role.is_some_and(|r| r.has(Permission::ModelsUse)) {
+                return Err(LlmError::forbidden(
+                    "This API key's owner may not call models",
+                ));
             }
         }
-        if self.team_blocked == Some(true){
+        if self.team_blocked == Some(true) {
             return Err(LlmError::forbidden("This API key's team is blocked"));
         }
 
@@ -108,21 +123,20 @@ impl KeyRow {
         within_budget("team", self.team_spend, self.team_max_budget)
     }
 
-        fn into_context(self) -> KeyContent{
-            KeyContent {
-                key_id: Some(self.id),
-                user_id: self.user_id,
-                team_id: self.team_id,
-                key_models: self.key_models,
-                team_models: self.team_models.unwrap_or_default(),
-            }
+    fn into_context(self) -> KeyContext {
+        KeyContext {
+            key_id: Some(self.id),
+            user_id: self.user_id,
+            team_id: self.team_id,
+            key_models: self.models,
+            team_models: self.team_models.unwrap_or_default(),
         }
     }
-
+}
 
 fn within_budget(what: &str, spend: Option<f64>, max: Option<f64>) -> Result<(), LlmError> {
-        match(spend, max) {
-            (Some(spend), Some(max)) if spend >= max => Err(LlmError::budget_exceeded(format!(
+    match (spend, max) {
+        (Some(spend), Some(max)) if spend >= max => Err(LlmError::budget_exceeded(format!(
             "The {what}'s budget of ${max:.2} is used up"
         ))),
         _ => Ok(()),
@@ -140,12 +154,13 @@ fn presented_key(parts: &Parts) -> Option<&str> {
         .map(str::trim)
         .filter(|k| !k.is_empty())
 }
-impl FromRequestParts<GatewayState> for KeyContent{
+impl FromRequestParts<GatewayState> for KeyContext {
     type Rejection = LlmError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &GatewayState) -> Result<(), LlmError> {
-        let key = presented_key(parts)
-            .ok_or_else(|| LlmError::unauthorized("Missing API key: send `Authorization: Bearer <key>`"))?;
+    async fn from_request_parts(parts: &mut Parts, state: &GatewayState) -> Result<Self, LlmError> {
+        let key = presented_key(parts).ok_or_else(|| {
+            LlmError::unauthorized("Missing API key: send `Authorization: Bearer <key>`")
+        })?;
         let hash = sha256_hex(key);
 
         if state.master_key_hash.as_deref() == Some(hash.as_str()) {
@@ -160,9 +175,13 @@ impl FromRequestParts<GatewayState> for KeyContent{
             .ok_or_else(|| LlmError::unauthorized("Invalid API key"))?;
         row.check()?;
 
-        state.limiter.hit(&format!("key:{}", row.id), row.rpm_limit)?;
+        state
+            .limiter
+            .hit(&format!("key:{}", row.id), row.rpm_limit)?;
         if let Some(team_id) = row.team_id {
-            state.limiter.hit(&format!("team:{team_id}"), row.team_rpm_limit)?;
+            state
+                .limiter
+                .hit(&format!("team:{team_id}"), row.team_rpm_limit)?;
         }
         touch(state.db.clone(), row.id);
         Ok(row.into_context())
@@ -187,7 +206,9 @@ mod tests {
 
     fn ctx(key: &[&str], team: &[&str]) -> KeyContext {
         KeyContext {
-            key_id: Some(1), user_id: None, team_id: None,
+            key_id: Some(1),
+            user_id: None,
+            team_id: None,
             key_models: key.iter().map(|s| s.to_string()).collect(),
             team_models: team.iter().map(|s| s.to_string()).collect(),
         }

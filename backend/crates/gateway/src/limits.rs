@@ -1,26 +1,26 @@
 //! Requests-per-minute limits per key and per team. Kept in memory, so they apply per
 //! server process: move them to Redis once you run more than one instance.
 
-
 use std::{
     collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
-
 use crate::error::LlmError;
 
 const WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
-pub struct RateLimiter{
+pub struct RateLimiter {
     windows: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 impl RateLimiter {
     pub fn hit(&self, bucket: &str, rpm_limit: Option<i32>) -> Result<(), LlmError> {
-         let Some(limit) = rpm_limit else { return Ok(()) };
+        let Some(limit) = rpm_limit else {
+            return Ok(());
+        };
         let limit = u32::try_from(limit).unwrap_or(0);
         let now = Instant::now();
 

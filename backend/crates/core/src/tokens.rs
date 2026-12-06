@@ -25,9 +25,9 @@ pub struct GeneratedKey {
     pub hash: String,
 }
 
-pub fn generate_api_Key() -> GeneratedKey{
+pub fn generate_api_key() -> GeneratedKey {
     let key = format!("{KEY_PREFIX}{}", random_token());
-    GeneratedKey { 
+    GeneratedKey {
         prefix: key[..KEY_PREFIX.len() + 4].to_string(),
         hash: sha256_hex(&key),
         key,
@@ -36,10 +36,17 @@ pub fn generate_api_Key() -> GeneratedKey{
 
 /// SHA-256 of `ULLM_MASTER_KEY
 pub fn master_key_hash_from_env() -> Option<String> {
-    let key = std::env::var("ULLM_MASTER_KEY").ok().filter(|k| !k.is_empty())?;
-    assert!(key.starts_with("sk-"), "ULLM_MASTER_KEY must start with `sk-`");
+    let key = std::env::var("ULLM_MASTER_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())?;
+    assert!(
+        key.starts_with("sk-"),
+        "ULLM_MASTER_KEY must start with `sk-`"
+    );
     if key.len() < 32 {
-        tracing::warn!("ULLM_MASTER_KEY is shorter than 32 characters: fine for dev, not for production");
+        tracing::warn!(
+            "ULLM_MASTER_KEY is shorter than 32 characters: fine for dev, not for production"
+        );
     }
     Some(sha256_hex(&key))
 }

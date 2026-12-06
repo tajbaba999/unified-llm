@@ -54,25 +54,40 @@ pub enum Permission {
 use Permission::*;
 
 impl Permission {
-    pub const ALL: &'static[Permission] = &[
-        UsersRead, UsersWrite, TeamsRead, TeamsWrite, KeysReadOwn, KeysWriteOwn,
-        KeysReadAll, KeysWriteAll, UsageReadOwn, UsageReadAll, ModelsUse, SettingsWrite,
+    pub const ALL: &'static [Permission] = &[
+        UsersRead,
+        UsersWrite,
+        TeamsRead,
+        TeamsWrite,
+        KeysReadOwn,
+        KeysWriteOwn,
+        KeysReadAll,
+        KeysWriteAll,
+        UsageReadOwn,
+        UsageReadAll,
+        ModelsUse,
+        SettingsWrite,
     ];
 }
 
 impl Role {
-    pub const ALL : [Role; 4] = [
+    pub const ALL: [Role; 4] = [
         Role::ProxyAdmin,
         Role::ProxyAdminViewer,
         Role::InternalUser,
-        Role::InternalUserViewer
+        Role::InternalUserViewer,
     ];
 
     pub fn permissions(&self) -> &'static [Permission] {
         match self {
             Role::ProxyAdmin => Permission::ALL,
             Role::ProxyAdminViewer => &[
-                UsersRead, TeamsRead, KeysReadOwn, KeysReadAll, UsageReadOwn, UsageReadAll,
+                UsersRead,
+                TeamsRead,
+                KeysReadOwn,
+                KeysReadAll,
+                UsageReadOwn,
+                UsageReadAll,
             ],
             Role::InternalUser => &[KeysReadOwn, KeysWriteOwn, UsageReadOwn, ModelsUse],
             Role::InternalUserViewer => &[KeysReadOwn, UsageReadOwn],
@@ -83,7 +98,6 @@ impl Role {
         self.permissions().contains(&p)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -99,7 +113,13 @@ mod tests {
     #[test]
     fn viewers_change_nothing() {
         for role in [Role::ProxyAdminViewer, Role::InternalUserViewer] {
-            for p in [UsersWrite, TeamsWrite, KeysWriteOwn, KeysWriteAll, SettingsWrite] {
+            for p in [
+                UsersWrite,
+                TeamsWrite,
+                KeysWriteOwn,
+                KeysWriteAll,
+                SettingsWrite,
+            ] {
                 assert!(!role.has(p), "{role:?} must not have {p:?}");
             }
         }
@@ -115,6 +135,9 @@ mod tests {
     #[test]
     fn wire_names() {
         assert_eq!(serde_json::to_string(&ModelsUse).unwrap(), "\"models:use\"");
-        assert_eq!(serde_json::to_string(&Role::ProxyAdminViewer).unwrap(), "\"proxy_admin_viewer\"");
+        assert_eq!(
+            serde_json::to_string(&Role::ProxyAdminViewer).unwrap(),
+            "\"proxy_admin_viewer\""
+        );
     }
 }

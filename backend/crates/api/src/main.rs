@@ -1,6 +1,8 @@
 mod models;
 mod routes;
+mod state;
 
+use state::AppState;
 use ullm_core::{db, tokens};
 use ullm_gateway::GatewayState;
 
@@ -9,11 +11,11 @@ async fn main() {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt::init();
 
-    let master_key_hash= tokens::master_key_hash_from_env();
+    let master_key_hash = tokens::master_key_hash_from_env();
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let pool = db::init_pool(&database_url).await;
-    auth::bootstrap_admin(&pool).await;
-    auth::session::spawn_cleanup(pool.clone());
+    // TODO: once crates/api/src/auth exists, call auth::bootstrap_admin(&pool) and
+    // auth::session::spawn_cleanup(pool.clone()) here.
 
     let gateway = GatewayState::new(pool.clone(), master_key_hash.clone());
     let state = AppState {
@@ -21,7 +23,6 @@ async fn main() {
         // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
         cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
         master_key_hash,
-        login_limiter: Default::default(),
     };
     let app = routes::router(state, gateway);
 

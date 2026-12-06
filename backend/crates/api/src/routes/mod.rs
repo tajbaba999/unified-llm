@@ -7,6 +7,8 @@ use ullm_gateway::GatewayState;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::state::AppState;
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Unified LLM API", version = "1.0.0"),
@@ -19,7 +21,7 @@ use utoipa_swagger_ui::SwaggerUi;
 struct ApiDoc;
 
 /// The admin API plus the LLM gateway (`/v1/*`), which brings its own state.
-pub fn router(pool: PgPool, gateway: GatewayState) -> Router {
+pub fn router(state: AppState, gateway: GatewayState) -> Router {
     let v1 = Router::new()
         .route("/", get(root))
         .route("/health", get(health))
@@ -28,7 +30,7 @@ pub fn router(pool: PgPool, gateway: GatewayState) -> Router {
     Router::new()
         .route("/", get(root))
         .nest("/api/v1", v1)
-        .with_state(pool)
+        .with_state(state)
         .merge(ullm_gateway::router(gateway))
         .merge(SwaggerUi::new("/swagger-ui").url(
             "/api-docs/openapi.json",

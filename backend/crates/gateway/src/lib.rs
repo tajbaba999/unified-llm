@@ -1,7 +1,11 @@
 //! The OpenAI-compatible LLM gateway (`/v1/*`).
 //! A server mounts it with [`router`] and adds [`ApiDoc`] to its OpenAPI document.
 
+mod auth;
+mod error;
+mod limits;
 mod models;
+mod spend;
 
 use std::sync::Arc;
 
@@ -17,7 +21,7 @@ pub struct GatewayState {
     pub db: PgPool,
     /// SHA-256 of `ULLM_MASTER_KEY`, if set
     pub master_key_hash: Option<String>,
-    pub(crate) limiter: Arc<>,
+    pub(crate) limiter: Arc<limits::RateLimiter>,
 }
 
 impl GatewayState {
