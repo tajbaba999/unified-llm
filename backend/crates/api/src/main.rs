@@ -1,11 +1,11 @@
 mod auth;
-mod db;
-mod error;
 mod models;
 mod routes;
 mod state;
 
 use state::AppState;
+use ullm_core::{db, tokens::sha256_hex};
+use ullm_gateway::GatewayState;
 
 #[tokio::main]
 async fn main() {
@@ -17,16 +17,19 @@ async fn main() {
     auth::bootstrap_admin(&pool).await;
     auth::session::spawn_cleanup(pool.clone());
 
+    let gateway = GatewayState {
+        db: pool.clone(),
+        master_key_hash: std::env::var("MASTER_KEY")
+            .ok()
+            .filter(|k| !k.is_empty())
+            .map(|k| sha256_hex(&k)),
+    };
     let state = AppState {
         db: pool,
         // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
         cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
-        master_key_hash: std::env::var("MASTER_KEY")
-            .ok()
-            .filter(|k| !k.is_empty())
-            .map(|k| auth::sha256_hex(&k)),
     };
-    let app = routes::router(state);
+    let app = routes::router(state, gateway);
 
     // 0.0.0.0, not [::]: Docker containers often have IPv6 disabled, so binding [::] fails there.
     let port = std::env::var("PORT").unwrap_or_else(|_| "8000".into());

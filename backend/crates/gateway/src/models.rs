@@ -1,10 +1,26 @@
 use axum::Json;
+use serde::Serialize;
+use ullm_core::{error::AppResult, permissions::Permission};
+use utoipa::ToSchema;
 
-use crate::{
-    auth::{api_key::ApiKeyAuth, permissions::Permission},
-    error::AppResult,
-    models::ModelList,
-};
+use crate::api_key::ApiKeyAuth;
+
+/// OpenAI-compatible model list
+#[derive(Serialize, ToSchema)]
+pub struct ModelList {
+    #[schema(example = "list")]
+    pub object: &'static str,
+    pub data: Vec<Model>,
+}
+
+/// One model (none yet: the list fills in once model providers are configured)
+#[derive(Serialize, ToSchema)]
+pub struct Model {
+    pub id: String,
+    pub object: &'static str,
+    pub created: i64,
+    pub owned_by: String,
+}
 
 /// List models (OpenAI-compatible)
 ///

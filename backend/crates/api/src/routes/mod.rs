@@ -1,6 +1,5 @@
 mod auth;
 mod keys;
-mod openai;
 mod users;
 
 use axum::{
@@ -12,9 +11,10 @@ use axum::{
 };
 use serde::Serialize;
 use sqlx::PgPool;
+use ullm_gateway::GatewayState;
 use utoipa::{
     Modify, OpenApi, ToSchema,
-    openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
+    openapi::security::{ApiKey, ApiKeyValue, SecurityScheme},
 };
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -36,7 +36,6 @@ use crate::{auth::session, state::AppState};
         keys::list_keys,
         keys::create_key,
         keys::revoke_key,
-        openai::list_models,
     ),
     modifiers(&SecuritySchemes),
     tags(
@@ -44,7 +43,6 @@ use crate::{auth::session, state::AppState};
         (name = "auth", description = "Sign in and sessions (cookie `ullm_session`)"),
         (name = "users", description = "User management"),
         (name = "keys", description = "API keys"),
-        (name = "openai", description = "OpenAI-compatible API, authenticated with an API key"),
     )
 )]
 struct ApiDoc;
@@ -58,14 +56,11 @@ impl Modify for SecuritySchemes {
             "session",
             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(session::COOKIE_NAME))),
         );
-        components.add_security_scheme(
-            "api_key",
-            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
-        );
     }
 }
 
-pub fn router(state: AppState) -> Router {
+/// The admin API plus the LLM gateway (`/v1/*`), which brings its own state and auth.
+pub fn router(state: AppState, gateway: GatewayState) -> Router {
     // Deny by default: everything here needs a session; handlers then check permissions.
     let signed_in = Router::new()
         .route("/auth/logout", post(auth::logout))
@@ -89,9 +84,12 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .nest("/api/v1", v1)
-        .route("/v1/models", get(openai::list_models))
         .with_state(state)
-        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
+        .merge(ullm_gateway::router(gateway))
+        .merge(SwaggerUi::new("/swagger-ui").url(
+            "/api-docs/openapi.json",
+            ApiDoc::openapi().merge_from(ullm_gateway::ApiDoc::openapi()),
+        ))
 }
 
 /// Welcome message

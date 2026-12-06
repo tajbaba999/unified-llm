@@ -5,7 +5,7 @@ use argon2::{
     password_hash::{SaltString, rand_core::OsRng},
 };
 
-use crate::error::{AppError, AppResult};
+use ullm_core::error::{AppError, AppResult};
 
 pub const MIN_LEN: usize = 12;
 

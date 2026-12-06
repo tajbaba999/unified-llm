@@ -1,0 +1,12 @@
+[package]
+name = "ullm-gateway"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ullm-core.workspace = true
+
+axum.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+utoipa.workspace = true

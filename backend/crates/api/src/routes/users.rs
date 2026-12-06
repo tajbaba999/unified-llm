@@ -4,14 +4,13 @@ use axum::{
     http::StatusCode,
 };
 use sqlx::PgPool;
+use ullm_core::{
+    error::{AppError, AppResult},
+    permissions::{Permission, Role},
+};
 
 use crate::{
-    auth::{
-        password,
-        permissions::{Permission, Role},
-        session::CurrentUser,
-    },
-    error::{AppError, AppResult},
+    auth::{password, session::CurrentUser},
     models::{NewUser, UpdateUser, User},
 };
 
