@@ -1,0 +1,49 @@
+name: EC2 power
+
+# Actions tab → "EC2 power" → Run workflow → start / stop / status
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do with the server
+        type: choice
+        options: [start, stop, status]
+        default: start
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  power:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: ${{ inputs.action }}
+        env:
+          ID: ${{ vars.EC2_INSTANCE_ID }}
+          URL: https://${{ vars.DOMAIN }}
+        run: |
+          case "${{ inputs.action }}" in
+            start)
+              aws ec2 start-instances --instance-ids "$ID" > /dev/null
+              aws ec2 wait instance-running --instance-ids "$ID"
+              echo "Server running, waiting for the app..."
+              curl -fsS --retry 30 --retry-delay 5 --retry-all-errors "$URL/api/v1/health" > /dev/null
+              echo "✅ Up: $URL" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            stop)
+              aws ec2 stop-instances --instance-ids "$ID" > /dev/null
+              aws ec2 wait instance-stopped --instance-ids "$ID"
+              echo "💤 Stopped" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            status)
+              STATE=$(aws ec2 describe-instances --instance-ids "$ID" \
+                --query 'Reservations[0].Instances[0].State.Name' --output text)
+              echo "Server is: $STATE" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac

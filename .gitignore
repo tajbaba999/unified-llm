@@ -18,3 +18,7 @@ frontend/next-env.d.ts
 .DS_Store
 *.pem
 npm-debug.log*
+
+
+deploy/.env
+deploy/.current_tag
