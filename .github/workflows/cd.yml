@@ -1,0 +1,111 @@
+name: CD
+
+# Runs after CI passes on main, or by hand from the Actions tab
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # lets GitHub sign in to AWS with OIDC (no stored keys)
+  contents: read
+
+# Never run two deploys at once
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  build:
+    name: Build & push ${{ matrix.name }}
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: api
+            context: backend
+          - name: web
+            context: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          build-args: API_URL=http://api:8000
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/unified-llm-${{ matrix.name }}:${{ env.SHA }}
+            ${{ steps.ecr.outputs.registry }}/unified-llm-${{ matrix.name }}:latest
+          # Reuses layers between runs, so Rust rebuilds take minutes, not ages
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy to EC2
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      ID: ${{ vars.EC2_INSTANCE_ID }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Make sure the server is on
+        run: |
+          STATE=$(aws ec2 describe-instances --instance-ids "$ID" \
+            --query 'Reservations[0].Instances[0].State.Name' --output text)
+          if [ "$STATE" != "running" ]; then
+            aws ec2 start-instances --instance-ids "$ID" > /dev/null
+            aws ec2 wait instance-running --instance-ids "$ID"
+            sleep 60   # gives the SSM agent time to come online
+          fi
+
+      - name: Run deploy.sh on the server (via SSM, no SSH)
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy $SHA" \
+            --parameters commands="[\"cd /opt/unified-llm && git fetch --quiet origin && git checkout --quiet -f $SHA && AWS_REGION=${{ vars.AWS_REGION }} bash deploy/deploy.sh $SHA\"]" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $COMMAND_ID"
+
+          STATUS=Pending
+          for _ in $(seq 1 90); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          test "$STATUS" = "Success"
+
+      - name: Smoke test from outside
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${{ vars.DOMAIN }}/api/v1/health"
+          # Deny by default: the gateway must reject calls without a key
+          test "$(curl -s -o /dev/null -w '%{http_code}' https://${{ vars.DOMAIN }}/v1/models)" = 401
