@@ -1,0 +1,283 @@
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use chrono::{Duration, Utc};
+use serde_json::json;
+use sqlx::PgPool;
+use ullm_core::{
+    error::{AppError, AppResult},
+    permissions::{Permission, TeamRole},
+    tokens,
+};
+
+use crate::{
+    audit,
+    auth::{self, Principal},
+    models::{ApiKey, CreatedApiKey, NewApiKey, UpdateApiKey},
+};
+
+const KEY_COLS: &str = "id, name, key_prefix, user_id, team_id, models, max_budget, spend, \
+                        rpm_limit, tpm_limit, expires_at, blocked, last_used_at, created_at";
+
+/// May the caller change or delete this key?
+/// Admins: any key. Owners: their own. Team admins: their team's keys.
+async fn require_key_manager(db: &PgPool, p: &Principal, key_id: i64) -> AppResult<()> {
+    if p.has(Permission::KeysWriteAll) {
+        return Ok(());
+    }
+    let (user_id, team_id): (Option<i32>, Option<i64>) =
+        sqlx::query_as("SELECT user_id, team_id FROM api_keys WHERE id = $1")
+            .bind(key_id)
+            .fetch_optional(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+    if user_id.is_some_and(|u| p.is(u)) && p.has(Permission::KeysWriteOwn) {
+        return Ok(());
+    }
+    if let Some(team_id) = team_id
+        && auth::is_team_admin(db, p, team_id).await?
+    {
+        return Ok(());
+    }
+    Err(AppError::Forbidden)
+}
+
+/// A team key may only narrow the team's model list, never widen it
+async fn check_models_within_team(db: &PgPool, team_id: i64, models: &[String]) -> AppResult<()> {
+    let team_models: Vec<String> = sqlx::query_scalar("SELECT models FROM teams WHERE id = $1")
+        .bind(team_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !team_models.is_empty() && models.iter().any(|m| !team_models.contains(m)) {
+        return Err(AppError::BadRequest(format!(
+            "This team only allows these models: {}",
+            team_models.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// List keys: all of them with `keys:read:all`, otherwise yours plus your teams' (as team admin)
+#[utoipa::path(get, path = "/api/v1/keys", tag = "keys", responses((status = 200, body = Vec<ApiKey>)))]
+pub async fn list_keys(State(db): State<PgPool>, p: Principal) -> AppResult<Json<Vec<ApiKey>>> {
+    let keys = if p.has(Permission::KeysReadAll) {
+        let sql = format!("SELECT {KEY_COLS} FROM api_keys ORDER BY created_at DESC");
+        sqlx::query_as::<_, ApiKey>(&sql).fetch_all(&db).await?
+    } else {
+        p.require(Permission::KeysReadOwn)?;
+        let sql = format!(
+            "SELECT {KEY_COLS} FROM api_keys
+             WHERE user_id = $1
+                OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $1 AND role = 'team_admin')
+             ORDER BY created_at DESC"
+        );
+        sqlx::query_as::<_, ApiKey>(&sql)
+            .bind(p.user_id)
+            .fetch_all(&db)
+            .await?
+    };
+    Ok(Json(keys))
+}
+
+/// Generate a virtual key. The full key is in the response only this once.
+#[utoipa::path(post, path = "/api/v1/keys", tag = "keys", request_body = NewApiKey,
+    responses((status = 201, body = CreatedApiKey), (status = 403, description = "Not allowed to create this key")))]
+pub async fn create_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Json(body): Json<NewApiKey>,
+) -> AppResult<(StatusCode, Json<CreatedApiKey>)> {
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("A key needs a name".into()));
+    }
+    if body.service_account && body.team_id.is_none() {
+        return Err(AppError::BadRequest(
+            "A service-account key needs a team_id".into(),
+        ));
+    }
+    let user_id = if body.service_account {
+        None
+    } else {
+        body.user_id.or(p.user_id)
+    };
+    if user_id.is_none() && body.team_id.is_none() {
+        return Err(AppError::BadRequest(
+            "A key needs an owner: a user, a team, or both".into(),
+        ));
+    }
+    let for_self = user_id.is_some_and(|u| p.is(u));
+    let admin = p.has(Permission::KeysWriteAll);
+
+    if let Some(team_id) = body.team_id {
+        let role = auth::team_role(&db, &p, team_id).await?;
+        let team_admin = matches!(role, Some(TeamRole::TeamAdmin));
+        let member_for_self = for_self && role.is_some() && p.has(Permission::KeysWriteOwn);
+        if !(admin || team_admin || member_for_self) {
+            return Err(AppError::Forbidden);
+        }
+        // Team admins may create keys for teammates, not for strangers
+        if let (Some(owner), false, false) = (user_id, admin, for_self) {
+            let on_team: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2)",
+            )
+            .bind(team_id)
+            .bind(owner)
+            .fetch_one(&db)
+            .await?;
+            if !on_team {
+                return Err(AppError::BadRequest("That user isn't on this team".into()));
+            }
+        }
+        if let Some(models) = &body.models {
+            check_models_within_team(&db, team_id, models).await?;
+        }
+    } else if !(admin || (for_self && p.has(Permission::KeysWriteOwn))) {
+        return Err(AppError::Forbidden);
+    }
+
+    let expires_at = match body.expires_in_days {
+        None => None,
+        Some(days @ 1..=3650) => Some(Utc::now() + Duration::days(days)),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "expires_in_days must be 1 to 3650".into(),
+            ));
+        }
+    };
+
+    let generated = tokens::generate_api_key();
+    let sql = format!(
+        "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, team_id, models,
+                               max_budget, rpm_limit, tpm_limit, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {KEY_COLS}"
+    );
+    let api_key = sqlx::query_as::<_, ApiKey>(&sql)
+        .bind(&generated.hash)
+        .bind(&generated.prefix)
+        .bind(name)
+        .bind(user_id)
+        .bind(body.team_id)
+        .bind(body.models.unwrap_or_default())
+        .bind(body.max_budget)
+        .bind(body.rpm_limit)
+        .bind(body.tpm_limit)
+        .bind(expires_at)
+        .fetch_one(&db)
+        .await?;
+
+    audit::record(
+        &db,
+        &p,
+        "key.create",
+        format!("key:{}", api_key.id),
+        json!({ "user_id": user_id, "team_id": body.team_id, "prefix": generated.prefix }),
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedApiKey {
+            key: generated.key,
+            api_key,
+        }),
+    ))
+}
+
+/// Change a key's name, models, budget or limits
+#[utoipa::path(patch, path = "/api/v1/keys/{id}", tag = "keys", request_body = UpdateApiKey,
+    params(("id" = i64, Path)), responses((status = 200, body = ApiKey)))]
+pub async fn update_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(body): Json<UpdateApiKey>,
+) -> AppResult<Json<ApiKey>> {
+    require_key_manager(&db, &p, id).await?;
+    if let Some(models) = &body.models {
+        let team_id: Option<i64> = sqlx::query_scalar("SELECT team_id FROM api_keys WHERE id = $1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
+        if let Some(team_id) = team_id {
+            check_models_within_team(&db, team_id, models).await?;
+        }
+    }
+    let details = json!({ "models": body.models, "max_budget": body.max_budget, "rpm_limit": body.rpm_limit });
+    let sql = format!(
+        "UPDATE api_keys SET name = COALESCE($2, name), models = COALESCE($3, models),
+             max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
+             tpm_limit = COALESCE($6, tpm_limit)
+         WHERE id = $1 RETURNING {KEY_COLS}"
+    );
+    let key = sqlx::query_as::<_, ApiKey>(&sql)
+        .bind(id)
+        .bind(body.name)
+        .bind(body.models)
+        .bind(body.max_budget)
+        .bind(body.rpm_limit)
+        .bind(body.tpm_limit)
+        .fetch_one(&db)
+        .await?;
+    audit::record(&db, &p, "key.update", format!("key:{id}"), details).await;
+    Ok(Json(key))
+}
+
+async fn set_blocked(
+    db: &PgPool,
+    p: &Principal,
+    id: i64,
+    blocked: bool,
+) -> AppResult<Json<ApiKey>> {
+    require_key_manager(db, p, id).await?;
+    let sql = format!("UPDATE api_keys SET blocked = $2 WHERE id = $1 RETURNING {KEY_COLS}");
+    let key = sqlx::query_as::<_, ApiKey>(&sql)
+        .bind(id)
+        .bind(blocked)
+        .fetch_one(db)
+        .await?;
+    let action = if blocked { "key.block" } else { "key.unblock" };
+    audit::record(db, p, action, format!("key:{id}"), json!({})).await;
+    Ok(Json(key))
+}
+
+/// Block a key immediately (it stays listed and can be unblocked)
+#[utoipa::path(post, path = "/api/v1/keys/{id}/block", tag = "keys",
+    params(("id" = i64, Path)), responses((status = 200, body = ApiKey)))]
+pub async fn block_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiKey>> {
+    set_blocked(&db, &p, id, true).await
+}
+
+/// Unblock a key
+#[utoipa::path(post, path = "/api/v1/keys/{id}/unblock", tag = "keys",
+    params(("id" = i64, Path)), responses((status = 200, body = ApiKey)))]
+pub async fn unblock_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiKey>> {
+    set_blocked(&db, &p, id, false).await
+}
+
+/// Delete a key for good
+#[utoipa::path(delete, path = "/api/v1/keys/{id}", tag = "keys",
+    params(("id" = i64, Path)), responses((status = 204, description = "Deleted")))]
+pub async fn delete_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
+    require_key_manager(&db, &p, id).await?;
+    sqlx::query("DELETE FROM api_keys WHERE id = $1")
+        .bind(id)
+        .execute(&db)
+        .await?;
+    audit::record(&db, &p, "key.delete", format!("key:{id}"), json!({})).await;
+    Ok(StatusCode::NO_CONTENT)
+}

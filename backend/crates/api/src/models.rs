@@ -1,15 +1,179 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use ullm_core::permissions::{Permission, Role, TeamRole};
 use utoipa::ToSchema;
+
+// ---------- auth ----------
+
+#[derive(Deserialize, ToSchema)]
+pub struct LoginRequest {
+    #[schema(example = "admin@example.com")]
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ChangePassword {
+    pub current_password: String,
+    /// At least 12 characters
+    pub new_password: String,
+}
+
+/// The caller, everything their role allows, and their teams
+#[derive(Serialize, ToSchema)]
+pub struct Me {
+    /// 0 for the master key
+    pub id: i32,
+    pub name: String,
+    pub email: String,
+    pub role: Role,
+    pub permissions: Vec<Permission>,
+    pub teams: Vec<MyTeam>,
+}
+
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct MyTeam {
+    pub id: i64,
+    pub name: String,
+    pub role: TeamRole,
+}
+
+// ---------- users ----------
 
 #[derive(sqlx::FromRow, Serialize, ToSchema)]
 pub struct User {
     pub id: i32,
     pub name: String,
     pub email: String,
+    pub role: Role,
+    pub is_active: bool,
+    pub max_budget: Option<f64>,
+    pub spend: f64,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewUser {
     pub name: String,
     pub email: String,
+    /// At least 12 characters
+    pub password: String,
+    /// Defaults to `internal_user`
+    pub role: Option<Role>,
+    pub max_budget: Option<f64>,
+}
+
+/// Fields to change; omitted fields stay as they are
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateUser {
+    pub name: Option<String>,
+    pub role: Option<Role>,
+    pub is_active: Option<bool>,
+    pub max_budget: Option<f64>,
+}
+
+// ---------- teams ----------
+
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct Team {
+    pub id: i64,
+    pub name: String,
+    /// Empty = every model
+    pub models: Vec<String>,
+    pub max_budget: Option<f64>,
+    pub spend: f64,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+    pub blocked: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewTeam {
+    pub name: String,
+    pub models: Option<Vec<String>>,
+    pub max_budget: Option<f64>,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateTeam {
+    pub name: Option<String>,
+    pub models: Option<Vec<String>>,
+    pub max_budget: Option<f64>,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+    pub blocked: Option<bool>,
+}
+
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct TeamMember {
+    pub user_id: i32,
+    pub name: String,
+    pub email: String,
+    pub role: TeamRole,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct AddMember {
+    pub user_id: i32,
+    /// Defaults to `member`
+    pub role: Option<TeamRole>,
+}
+
+// ---------- keys ----------
+
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct ApiKey {
+    pub id: i64,
+    pub name: String,
+    #[schema(example = "sk-ullm-ab12")]
+    pub key_prefix: String,
+    pub user_id: Option<i32>,
+    pub team_id: Option<i64>,
+    pub models: Vec<String>,
+    pub max_budget: Option<f64>,
+    pub spend: f64,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub blocked: bool,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewApiKey {
+    pub name: String,
+    /// Make it a team key
+    pub team_id: Option<i64>,
+    /// Owner other than yourself (admins, or team admins for teammates)
+    pub user_id: Option<i32>,
+    /// Team key with no user: survives people leaving (needs `team_id`)
+    #[serde(default)]
+    pub service_account: bool,
+    /// Allowed models; empty = whatever the team allows. Supports `openai/*`
+    pub models: Option<Vec<String>>,
+    pub max_budget: Option<f64>,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+    /// 1 to 3650; omit for no expiry
+    pub expires_in_days: Option<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateApiKey {
+    pub name: Option<String>,
+    pub models: Option<Vec<String>>,
+    pub max_budget: Option<f64>,
+    pub rpm_limit: Option<i32>,
+    pub tpm_limit: Option<i32>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CreatedApiKey {
+    /// The full key. Returned only here, once: the server keeps just its hash.
+    pub key: String,
+    pub api_key: ApiKey,
 }
