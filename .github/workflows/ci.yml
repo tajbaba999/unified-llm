@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v5
       # Builds the images, starts Postgres, then the API (which applies migrations on startup).
       # A broken migration makes the API exit, so the health check below fails.
-      - run: docker compose up -d --build
+      - run: docker compose --profile local-db up -d --build
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/api/v1/health
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/
       # The Next.js rewrite must reach the Rust API

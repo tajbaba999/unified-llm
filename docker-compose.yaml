@@ -1,6 +1,10 @@
+# Local stack. Pick a database:
+#   Bundled Postgres:  docker compose --profile local-db up -d
+#   Your own (Neon…):  set DATABASE_URL (root .env or shell), then: docker compose up -d
 services:
   db:
     image: postgres:17
+    profiles: ["local-db"] # only starts with --profile local-db
     container_name: unified-llm-db
     restart: unless-stopped
     environment:
@@ -21,7 +25,8 @@ services:
     build: ./backend
     image: unified-llm-api
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
+      # Bundled Postgres unless you set DATABASE_URL to your own database
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@db:5432/unified_llm}
       # Dev-only, same as backend/.env.example
       ULLM_ENCRYPTION_KEY: b1e67c654116850233fda0b222e2d6689229db4016658d32ffb019fbb6c18695
       RUST_LOG: info
@@ -30,6 +35,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+        required: false # ignored when the bundled database isn't started
     restart: unless-stopped
 
   web:
