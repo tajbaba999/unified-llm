@@ -4,7 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Debug)]
 pub struct LlmError {
@@ -77,6 +77,64 @@ impl LlmError {
             "Internal error",
         )
     }
+
+    pub fn invalid_request(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            None,
+            message,
+        )
+    }
+
+    pub fn model_not_found(model: &str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "invalid_request_error",
+            Some("model_not_found"),
+            format!("The model `{model}` does not exist or is disabled"),
+        )
+    }
+
+    /// No provider could answer: timeouts, network errors, or every fallback failed
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "api_error",
+            Some("provider_unavailable"),
+            message,
+        )
+    }
+
+    /// A provider's error, in our format. A provider 401/403 means our provider key is wrong:
+    /// the caller gets a 502 without the provider's text, which can echo part of that key.
+    pub fn from_upstream(status: u16, body: &str) -> Self {
+        let message = serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("The provider returned HTTP {status}"));
+        match status {
+            401 | 403 => Self::new(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                Some("provider_auth_failed"),
+                "The provider rejected the gateway's credentials: ask an admin to check its API key",
+            ),
+            429 => Self::rate_limited(message),
+            400..=499 => Self::new(
+                StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+                "invalid_request_error",
+                None,
+                message,
+            ),
+            _ => Self::new(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                Some("provider_error"),
+                message,
+            ),
+        }
+    }
 }
 
 impl IntoResponse for LlmError {
@@ -90,5 +148,36 @@ impl IntoResponse for LlmError {
             }
         });
         (self.status, Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_upstream_maps_provider_errors() {
+        let e = LlmError::from_upstream(400, r#"{"error":{"message":"max_tokens too large"}}"#);
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (StatusCode::BAD_REQUEST, "max_tokens too large")
+        );
+
+        let e = LlmError::from_upstream(
+            401,
+            r#"{"error":{"message":"Incorrect API key sk-...abcd"}}"#,
+        );
+        assert_eq!(e.status, StatusCode::BAD_GATEWAY);
+        assert!(!e.message.contains("sk-"));
+
+        assert_eq!(
+            LlmError::from_upstream(429, "{}").status,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let e = LlmError::from_upstream(500, "<html>oops</html>");
+        assert_eq!(
+            (e.status, e.message.as_str()),
+            (StatusCode::BAD_GATEWAY, "The provider returned HTTP 500")
+        );
     }
 }

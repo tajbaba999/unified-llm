@@ -1,6 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use ullm_core::permissions::{Permission, Role, TeamRole};
+use ullm_core::{
+    llm::ProviderKind,
+    permissions::{Permission, Role, TeamRole},
+};
 use utoipa::ToSchema;
 
 // ---------- auth ----------
@@ -146,7 +149,6 @@ pub struct ApiKey {
 #[derive(Deserialize, ToSchema)]
 pub struct NewApiKey {
     pub name: String,
-    /// Make it a team key
     pub team_id: Option<i64>,
     /// Owner other than yourself (admins, or team admins for teammates)
     pub user_id: Option<i32>,
@@ -176,4 +178,91 @@ pub struct CreatedApiKey {
     /// The full key. Returned only here, once: the server keeps just its hash.
     pub key: String,
     pub api_key: ApiKey,
+}
+
+// ---------- providers ----------
+
+/// The API key is stored encrypted; only its last 4 characters are ever returned.
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct Provider {
+    pub id: i64,
+    pub name: String,
+    pub kind: ProviderKind,
+    #[schema(example = "https://api.openai.com/v1")]
+    pub base_url: String,
+    /// `null` = no key (local servers)
+    #[schema(example = "x7Qa")]
+    pub api_key_last4: Option<String>,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewProvider {
+    #[schema(example = "openai")]
+    pub name: String,
+    pub kind: ProviderKind,
+    /// Up to the version, e.g. `https://api.openai.com/v1` or `https://api.anthropic.com/v1`
+    pub base_url: String,
+    /// Omit for servers that take no key
+    pub api_key: Option<String>,
+    /// Defaults to true
+    pub enabled: Option<bool>,
+}
+
+/// Fields to change; omitted fields stay as they are
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateProvider {
+    pub name: Option<String>,
+    pub kind: Option<ProviderKind>,
+    pub base_url: Option<String>,
+    /// A new key replaces the old one; `""` removes it
+    pub api_key: Option<String>,
+    pub enabled: Option<bool>,
+}
+
+// ---------- model catalog ----------
+
+/// A model callers can use. `name` is what goes in a request's `model` and in allowlists.
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct LlmModel {
+    pub id: i64,
+    #[schema(example = "openai/gpt-4o-mini")]
+    pub name: String,
+    pub provider_id: i64,
+    /// The provider's own name for it
+    #[schema(example = "gpt-4o-mini")]
+    pub upstream_model: String,
+    /// Other model names to try, in order, when this one fails
+    pub fallbacks: Vec<String>,
+    /// USD per 1M input tokens
+    pub input_cost_per_mtok: Option<f64>,
+    /// USD per 1M output tokens
+    pub output_cost_per_mtok: Option<f64>,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewLlmModel {
+    pub name: String,
+    pub provider_id: i64,
+    pub upstream_model: String,
+    pub fallbacks: Option<Vec<String>>,
+    pub input_cost_per_mtok: Option<f64>,
+    pub output_cost_per_mtok: Option<f64>,
+    /// Defaults to true
+    pub enabled: Option<bool>,
+}
+
+/// Fields to change; omitted fields stay as they are
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateLlmModel {
+    pub provider_id: Option<i64>,
+    pub upstream_model: Option<String>,
+    pub fallbacks: Option<Vec<String>>,
+    pub input_cost_per_mtok: Option<f64>,
+    pub output_cost_per_mtok: Option<f64>,
+    pub enabled: Option<bool>,
 }

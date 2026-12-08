@@ -6,20 +6,18 @@ mod openai;
 
 use std::time::Duration;
 
-use axum::http::headers;
-use request::Client;
+use reqwest::{Client, header};
 use serde_json::Value;
-use ullm_core::llm::Provider;
+use ullm_core::llm::ProviderKind;
 
-use create::{error::LlmError, registry::Deployment};
+use crate::{error::LlmError, registry::Deployment};
 
 /// A successful reply. JSON is already in OpenAI's format; streams are converted by the caller.
-pub enum Upstream{
+pub enum Upstream {
     Json(Value),
-    Stream(request::Response),
+    Stream(reqwest::Response),
 }
 
-/// Why an attempt failed, and whether trying again could help.
 pub struct Failure {
     pub error: LlmError,
     pub retryable: bool,
@@ -28,17 +26,17 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn fatal(error: LlmError) -> Self{
-        Self{
+    fn fatal(error: LlmError) -> Self {
+        Self {
             error,
             retryable: false,
             retry_after: None,
         }
     }
 
-    fn network(e: request::Error) -> Self{
+    fn network(e: reqwest::Error) -> Self {
         tracing::warn!("provider request failed: {e}");
-         let message = if e.is_timeout() {
+        let message = if e.is_timeout() {
             "The provider timed out"
         } else {
             "Could not reach the provider"
@@ -51,8 +49,13 @@ impl Failure {
     }
 }
 
-//One attempt at a chat completion
-pub async fn chat(http: &Client, d: &Deployment, req: &Value, stream: bool, timeout: Duration) -> Result<Upstream, Failure> {
+pub async fn chat(
+    http: &Client,
+    d: &Deployment,
+    req: &Value,
+    stream: bool,
+    timeout: Duration,
+) -> Result<Upstream, Failure> {
     let key = d.api_key.as_deref();
     let builder = match d.kind {
         ProviderKind::OpenAiCompatible => {
@@ -71,31 +74,29 @@ pub async fn chat(http: &Client, d: &Deployment, req: &Value, stream: bool, time
         builder.timeout(timeout)
     };
 
-    let asap = builder.send().await.map_err(Failure::network)?;
+    let resp = builder.send().await.map_err(Failure::network)?;
     let status = resp.status();
     if !status.is_success() {
         let retry_after = resp
-        .headers()
-        .get(header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok()?.parse().ok())
-        .map(Duration::from_secs);
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.parse().ok())
+            .map(Duration::from_secs);
 
         let body = resp.text().await.unwrap_or_default();
-            tracing::warn!(provider = %d.provider, %status, "provider error: {body}");
-            return Err(Failure {
-                error: LlmError::from_upstream(status.as_u16(), &body),
-                retryable: status == 408 || status == 429 || status.is_server_error(),
-                retry_after,
+        tracing::warn!(provider = %d.provider, %status, "provider error: {body}");
+        return Err(Failure {
+            error: LlmError::from_upstream(status.as_u16(), &body),
+            retryable: status == 408 || status == 429 || status.is_server_error(),
+            retry_after,
         });
     }
     if stream {
         return Ok(Upstream::Stream(resp));
     }
     let body: Value = resp.json().await.map_err(Failure::network)?;
-        Ok(Upstream::Json(match d.kind {
-            ProviderKind::Anthropic => anthropic::from_response(&d.model, &body),
-            ProviderKind::OpenAiCompatible => body,
+    Ok(Upstream::Json(match d.kind {
+        ProviderKind::Anthropic => anthropic::from_response(&d.model, &body),
+        ProviderKind::OpenAiCompatible => body,
     }))
 }
-
-

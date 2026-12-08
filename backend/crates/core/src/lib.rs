@@ -3,5 +3,6 @@
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod llm;
 pub mod permissions;
 pub mod tokens;

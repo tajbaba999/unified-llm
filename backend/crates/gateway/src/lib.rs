@@ -2,19 +2,32 @@
 //! A server mounts it with [`router`] and adds [`ApiDoc`] to its OpenAPI document.
 
 mod auth;
+mod chat;
 mod error;
+mod gateway;
 mod limits;
 mod models;
+mod providers;
+mod registry;
 mod spend;
+mod sse;
 
 use std::sync::Arc;
 
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    extract::DefaultBodyLimit,
+    routing::{get, post},
+};
 use sqlx::PgPool;
+use ullm_core::crypto::SecretBox;
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{Http, HttpAuthScheme, SecurityScheme},
 };
+
+/// Chat requests can carry base64 images, well past axum's 2 MB default
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct GatewayState {
@@ -22,11 +35,13 @@ pub struct GatewayState {
     /// SHA-256 of `ULLM_MASTER_KEY`, if set
     pub master_key_hash: Option<String>,
     pub(crate) limiter: Arc<limits::RateLimiter>,
+    pub(crate) llm: Arc<gateway::Gateway>,
 }
 
 impl GatewayState {
-    pub fn new(db: PgPool, master_key_hash: Option<String>) -> Self {
+    pub fn new(db: PgPool, master_key_hash: Option<String>, secrets: Arc<SecretBox>) -> Self {
         Self {
+            llm: Arc::new(gateway::Gateway::new(db.clone(), secrets)),
             db,
             master_key_hash,
             limiter: Arc::default(),
@@ -38,12 +53,14 @@ impl GatewayState {
 pub fn router(state: GatewayState) -> Router {
     Router::new()
         .route("/v1/models", get(models::list_models))
+        .route("/v1/chat/completions", post(chat::chat_completions))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(models::list_models),
+    paths(models::list_models, chat::chat_completions),
     modifiers(&ApiKeyScheme),
     tags((name = "openai", description = "OpenAI-compatible API, authenticated with an API key")),
 )]

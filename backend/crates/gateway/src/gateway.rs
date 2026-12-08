@@ -34,8 +34,6 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    /// Providers and models come from the database. Only the timeout and retry count are
-    /// server settings (optional env, no secrets).
     pub fn new(db: PgPool, secrets: Arc<SecretBox>) -> Self {
         let env_u64 = |k: &str, default: u64| {
             std::env::var(k)
@@ -97,11 +95,11 @@ impl Gateway {
             if is_first {
                 queue.extend(d.fallbacks.iter().cloned());
             }
-            
+
             for attempt in 0..=self.max_retries {
                 match providers::chat(&self.http, &d, &req, stream, self.timeout).await {
                     Ok(upstream) => return Ok(respond(&d, upstream, &req)),
-                    Err(Failure{
+                    Err(Failure {
                         retryable: true,
                         error,
                         retry_after,
@@ -117,7 +115,7 @@ impl Gateway {
                             tokio::time::sleep(wait).await;
                         }
                     }
-                     // The request itself is wrong: retrying or falling back won't help
+                    // The request itself is wrong: retrying or falling back won't help
                     Err(Failure { error, .. }) => return Err(error),
                 }
             }

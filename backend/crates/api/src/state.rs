@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::extract::FromRef;
 use sqlx::PgPool;
+use ullm_core::crypto::SecretBox;
 
 use crate::auth::LoginLimiter;
 
@@ -13,6 +14,7 @@ pub struct AppState {
     /// SHA-256 of `ULLM_MASTER_KEY`, if set
     pub master_key_hash: Option<String>,
     pub login_limiter: Arc<LoginLimiter>,
+    pub secrets: Arc<SecretBox>,
 }
 
 /// Lets handlers keep taking `State<PgPool>`.
