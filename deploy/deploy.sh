@@ -17,6 +17,30 @@ REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
     while IFS=$'\t' read -r name value; do echo "${name##*/}=$value"; done
 } > .env
 chmod 600 .env
+
+# Database: external if DATABASE_URL is set, otherwise the bundled Postgres container
+if grep -q '^DATABASE_URL=.' .env; then
+  echo "Database: external (DATABASE_URL)"
+else
+  PG_PASSWORD=$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2- || true)
+  if [ -z "$PG_PASSWORD" ]; then
+    echo "❌ Set /unified-llm/DATABASE_URL (external database) or /unified-llm/POSTGRES_PASSWORD (bundled Postgres)"
+    exit 1
+  fi
+  {
+    echo "COMPOSE_PROFILES=local-db"
+    echo "DATABASE_URL=postgres://postgres:$PG_PASSWORD@db:5432/unified_llm"
+  } >> .env
+  echo "Database: bundled Postgres"
+fi
+
+# Stop here, with the current version still running, if a required setting is missing
+grep -q '^DOMAIN=.' .env || { echo "❌ Set /unified-llm/DOMAIN in Parameter Store"; exit 1; }
+grep -Eq '^ULLM_ENCRYPTION_KEY=[0-9a-fA-F]{64}$' .env || {
+  echo "❌ Set /unified-llm/ULLM_ENCRYPTION_KEY in Parameter Store (SecureString, from: openssl rand -hex 32)"
+  exit 1
+}
+
 DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2)
 
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
