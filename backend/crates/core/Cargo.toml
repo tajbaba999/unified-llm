@@ -11,6 +11,7 @@ sqlx.workspace = true
 utoipa.workspace = true
 tracing.workspace = true
 argon2.workspace = true
+aes-gcm.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
