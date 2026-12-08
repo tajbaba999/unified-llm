@@ -47,6 +47,8 @@ pub enum Permission {
     UsageReadAll,
     #[serde(rename = "models:use")]
     ModelsUse,
+    #[serde(rename = "settings:read")]
+    SettingsRead,
     #[serde(rename = "settings:write")]
     SettingsWrite,
 }
@@ -66,6 +68,7 @@ impl Permission {
         UsageReadOwn,
         UsageReadAll,
         ModelsUse,
+        SettingsRead,
         SettingsWrite,
     ];
 }
@@ -88,6 +91,7 @@ impl Role {
                 KeysReadAll,
                 UsageReadOwn,
                 UsageReadAll,
+                SettingsRead,
             ],
             Role::InternalUser => &[KeysReadOwn, KeysWriteOwn, UsageReadOwn, ModelsUse],
             Role::InternalUserViewer => &[KeysReadOwn, UsageReadOwn],

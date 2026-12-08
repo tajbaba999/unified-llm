@@ -1,5 +1,7 @@
 mod auth;
 mod keys;
+mod llm_models;
+mod providers;
 mod teams;
 mod users;
 
@@ -30,6 +32,10 @@ use crate::{auth::session, state::AppState};
         teams::list_members, teams::add_member, teams::remove_member,
         keys::list_keys, keys::create_key, keys::update_key, keys::delete_key,
         keys::block_key, keys::unblock_key,
+        providers::list_providers, providers::create_provider, providers::update_provider,
+        providers::delete_provider,
+        llm_models::list_models, llm_models::create_model, llm_models::update_model,
+        llm_models::delete_model,
     ),
     modifiers(&SecuritySchemes),
     tags(
@@ -38,6 +44,8 @@ use crate::{auth::session, state::AppState};
         (name = "users", description = "Users and global roles"),
         (name = "teams", description = "Teams, members and team admins"),
         (name = "keys", description = "Virtual API keys"),
+        (name = "providers", description = "Where requests go: OpenAI, Anthropic and compatible servers, with encrypted API keys"),
+        (name = "models", description = "The model catalog: names callers use, their provider, fallbacks and prices"),
     )
 )]
 struct ApiDoc;
@@ -85,7 +93,23 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
             patch(keys::update_key).delete(keys::delete_key),
         )
         .route("/keys/{id}/block", post(keys::block_key))
-        .route("/keys/{id}/unblock", post(keys::unblock_key));
+        .route("/keys/{id}/unblock", post(keys::unblock_key))
+        .route(
+            "/providers",
+            get(providers::list_providers).post(providers::create_provider),
+        )
+        .route(
+            "/providers/{id}",
+            patch(providers::update_provider).delete(providers::delete_provider),
+        )
+        .route(
+            "/models",
+            get(llm_models::list_models).post(llm_models::create_model),
+        )
+        .route(
+            "/models/{id}",
+            patch(llm_models::update_model).delete(llm_models::delete_model),
+        );
 
     Router::new()
         .route("/", get(root))

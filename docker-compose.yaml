@@ -22,6 +22,8 @@ services:
     image: unified-llm-api
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/unified_llm
+      # Dev-only, same as backend/.env.example
+      ULLM_ENCRYPTION_KEY: b1e67c654116850233fda0b222e2d6689229db4016658d32ffb019fbb6c18695
       RUST_LOG: info
     ports:
       - "8000:8000"
