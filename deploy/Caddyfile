@@ -1,14 +1,12 @@
-{$DOMAIN} {
-	handle /v1/* {
-		reverse_proxy api:8000
-	}
+# Backend: the gateway (/v1), the admin API (/api/v1) and the API docs
+{$API_DOMAIN} {
+	reverse_proxy api:8000
+}
+
+# Frontend: the dashboard. Its /api/v1 calls go straight to the API on the same domain,
+# so the login cookie works with no CORS setup.
+{$APP_DOMAIN} {
 	handle /api/v1/* {
-		reverse_proxy api:8000
-	}
-	handle /swagger-ui* {
-		reverse_proxy api:8000
-	}
-	handle /api-docs/* {
 		reverse_proxy api:8000
 	}
 	handle {

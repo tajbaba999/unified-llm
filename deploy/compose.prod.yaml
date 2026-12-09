@@ -42,13 +42,14 @@ services:
       API_URL: http://api:8000
     depends_on: [api]
 
-  # The only public entry point: HTTPS, and routes /v1 and /api/v1 to the API
+  # The only public entry point: HTTPS for both domains
   caddy:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
-      DOMAIN: ${DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
