@@ -11,14 +11,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Auth guard + sidebar for every dashboard page. Nothing renders until we know who you are. */
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const { data: me, isError, refetch } = useMe();
+  const { data: me, isError, isFetching, refetch } = useMe();
 
   useEffect(() => {
-    if (me === null) {
+    if (me === null && !isFetching) {
       const here = window.location.pathname + window.location.search;
       router.replace(`/login?next=${encodeURIComponent(here)}`);
     }
-  }, [me, router]);
+  }, [me, isFetching, router]);
 
   if (isError) {
     return (
