@@ -1,9 +1,21 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useMe, type Me, type Permission } from "@/api/queries/auth";
+import { useMe, type Me, type Permission, type Role } from "@/api/queries/auth";
 
 // Permissions come from the server (`/auth/me`). Nothing here knows which role has which.
+
+// Display names only; what each role may do is decided by the server's permissions.
+export const roleLabels: Record<Role, string> = {
+  proxy_admin: "Admin",
+  proxy_admin_viewer: "Admin · read-only",
+  internal_user: "User",
+  internal_user_viewer: "User · read-only",
+};
+
+export function roleLabel(role: Role) {
+  return roleLabels[role] ?? role;
+}
 
 export function canAny(me: Me | null | undefined, permissions: Permission[]) {
   return !!me && permissions.some((p) => me.permissions.includes(p));

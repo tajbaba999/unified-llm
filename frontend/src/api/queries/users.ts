@@ -11,10 +11,12 @@ export const userKeys = {
   all: ["users"] as const,
 };
 
-export function useUsers() {
+/** `enabled` lets callers without `users:read` skip the request (it would 403). */
+export function useUsers(enabled = true) {
   return useQuery({
     queryKey: userKeys.all,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/users", { signal })),
+    enabled,
   });
 }
 

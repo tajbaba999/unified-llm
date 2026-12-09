@@ -14,10 +14,12 @@ import {
   type User,
 } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
+import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -43,15 +45,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Can, useCan } from "@/lib/permissions";
+import { optionalNumber } from "@/lib/format";
+import { Can, roleLabels, useCan } from "@/lib/permissions";
 
 export default function UsersPage() {
   if (!useCan("users:read")) return <NoAccess />;
   return <Users />;
 }
 
-// Display names only; what each role may do comes from the server
-const roleLabels: Record<Role, string> = { admin: "Admin", member: "Member", viewer: "Viewer" };
 const roleItems = (Object.keys(roleLabels) as Role[]).map((value) => ({
   value,
   label: roleLabels[value],
@@ -67,8 +68,8 @@ function RoleSelect({
   id?: string;
 }) {
   return (
-    <Select items={roleItems} value={value} onValueChange={(role) => role && onChange(role)}>
-      <SelectTrigger id={id} size="sm" className="w-28">
+    <Select items={roleItems} value={value} onValueChange={(role) => role && onChange(role as Role)}>
+      <SelectTrigger id={id} size="sm" className="w-40">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -128,13 +129,14 @@ function Users() {
               <TableHead>Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Role</TableHead>
+              <TableHead>Spend</TableHead>
               <TableHead>Status</TableHead>
               {canWrite && <TableHead className="w-0" />}
             </TableRow>
           </TableHeader>
           <TableBody>
             {users.map((user) => {
-              // Your own row is read-only: you can't demote or deactivate yourself
+              // Your own row is read-only: you can't demote or deactivate yourself.
               const editable = canWrite && user.id !== me?.id;
               return (
                 <TableRow key={user.id}>
@@ -160,29 +162,35 @@ function Users() {
                     )}
                   </TableCell>
                   <TableCell>
+                    <SpendBudget spend={user.spend} max={user.max_budget} />
+                  </TableCell>
+                  <TableCell>
                     <Badge variant={user.is_active ? "secondary" : "outline"}>
                       {user.is_active ? "Active" : "Deactivated"}
                     </Badge>
                   </TableCell>
                   {canWrite && (
-                    <TableCell>
+                    <TableCell className="flex justify-end gap-1">
                       {editable && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={update.isPending}
-                          onClick={() =>
-                            change(
-                              user,
-                              { is_active: !user.is_active },
-                              user.is_active
-                                ? `${user.name} was deactivated and signed out.`
-                                : `${user.name} can sign in again.`,
-                            )
-                          }
-                        >
-                          {user.is_active ? "Deactivate" : "Activate"}
-                        </Button>
+                        <>
+                          <EditUserDialog user={user} />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={update.isPending}
+                            onClick={() =>
+                              change(
+                                user,
+                                { is_active: !user.is_active },
+                                user.is_active
+                                  ? `${user.name} was deactivated and signed out.`
+                                  : `${user.name} can sign in again.`,
+                              )
+                            }
+                          >
+                            {user.is_active ? "Deactivate" : "Activate"}
+                          </Button>
+                        </>
                       )}
                     </TableCell>
                   )}
@@ -196,11 +204,12 @@ function Users() {
   );
 }
 
-const emptyUser: NewUser = { name: "", email: "", password: "", role: "member" };
+const emptyUser = { name: "", email: "", password: "", role: "internal_user" as Role };
 
 function CreateUserDialog() {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<NewUser>(emptyUser);
+  const [form, setForm] = useState(emptyUser);
+  const [budget, setBudget] = useState("");
   const create = useCreateUser();
 
   const set = (field: "name" | "email" | "password") => (e: ChangeEvent<HTMLInputElement>) =>
@@ -210,13 +219,15 @@ function CreateUserDialog() {
     setOpen(next);
     if (!next) {
       setForm(emptyUser);
+      setBudget("");
       create.reset();
     }
   }
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    create.mutate(form, {
+    const body: NewUser = { ...form, max_budget: optionalNumber(budget) };
+    create.mutate(body, {
       onSuccess: (user) => {
         toast.success(`${user.name} can now sign in`);
         onOpenChange(false);
@@ -265,14 +276,28 @@ function CreateUserDialog() {
                 required
               />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="user-role">Role</FieldLabel>
-              <RoleSelect
-                id="user-role"
-                value={form.role}
-                onChange={(role) => setForm((f) => ({ ...f, role }))}
-              />
-            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field>
+                <FieldLabel htmlFor="user-role">Role</FieldLabel>
+                <RoleSelect
+                  id="user-role"
+                  value={form.role}
+                  onChange={(role) => setForm((f) => ({ ...f, role }))}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="user-budget">Max budget $</FieldLabel>
+                <Input
+                  id="user-budget"
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="none"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                />
+              </Field>
+            </div>
             {create.error && (
               <p role="alert" className="text-sm text-destructive">
                 {errorMessage(create.error, "A user with this email already exists.")}
@@ -281,6 +306,79 @@ function CreateUserDialog() {
             <DialogFooter>
               <Button type="submit" disabled={create.isPending}>
                 {create.isPending ? "Creating…" : "Create user"}
+              </Button>
+            </DialogFooter>
+          </FieldGroup>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditUserDialog({ user }: { user: User }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(user.name);
+  const [budget, setBudget] = useState(user.max_budget?.toString() ?? "");
+  const update = useUpdateUser();
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      setName(user.name);
+      setBudget(user.max_budget?.toString() ?? "");
+      update.reset();
+    }
+  }
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    update.mutate(
+      { id: user.id, name: name.trim(), max_budget: optionalNumber(budget) },
+      {
+        onSuccess: () => {
+          toast.success(`${name.trim()} saved`);
+          onOpenChange(false);
+        },
+        onError: (error) => toast.error(errorMessage(error)),
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" />}>Edit</DialogTrigger>
+      <DialogContent>
+        <form onSubmit={onSubmit}>
+          <FieldGroup>
+            <DialogHeader>
+              <DialogTitle>Edit {user.name}</DialogTitle>
+              <DialogDescription>Leave the budget blank for no limit.</DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor="edit-user-name">Name</FieldLabel>
+              <Input
+                id="edit-user-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="edit-user-budget">Max budget $</FieldLabel>
+              <Input
+                id="edit-user-budget"
+                type="number"
+                step="any"
+                min="0"
+                placeholder="none"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </Field>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button type="submit" disabled={update.isPending}>
+                {update.isPending ? "Saving…" : "Save"}
               </Button>
             </DialogFooter>
           </FieldGroup>

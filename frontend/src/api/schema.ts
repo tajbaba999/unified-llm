@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Change your password; signs out your other sessions */
+        /** Change your password (signs you out everywhere, including here) */
         post: operations["change_password"];
         delete?: never;
         options?: never;
@@ -47,10 +47,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sign in with email and password
-         * @description Sets the `ullm_session` cookie (HttpOnly, 12 hours).
-         */
+        /** Sign in with email and password (sets the `ullm_session` cookie for 12 hours) */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -67,7 +64,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign out: ends this session on the server and clears the cookie */
+        /** Sign out (ends this session) */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -82,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user, with the permissions their role grants */
+        /** Who am I: role, permissions and teams (the dashboard shows only what this allows) */
         get: operations["me"];
         put?: never;
         post?: never;
@@ -116,17 +113,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List API keys
-         * @description With `keys:read:all` you get everyone's keys (with owner email) unless `scope=mine`;
-         *     with only `keys:read:own`, just your own.
-         */
+        /** List keys: all of them with `keys:read:all`, otherwise yours plus your teams' (as team admin) */
         get: operations["list_keys"];
         put?: never;
-        /**
-         * Create an API key for yourself
-         * @description The full key is in this response only; the server stores just its hash.
-         */
+        /** Generate a virtual key. The full key is in the response only this once. */
         post: operations["create_key"];
         delete?: never;
         options?: never;
@@ -144,12 +134,185 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Revoke an API key
-         * @description Your own key needs `keys:write:own`; anyone's needs `keys:write:all`.
-         *     A key you may not revoke answers 404, so its existence isn't revealed.
-         */
-        delete: operations["revoke_key"];
+        /** Delete a key for good */
+        delete: operations["delete_key"];
+        options?: never;
+        head?: never;
+        /** Change a key's name, models, budget or limits */
+        patch: operations["update_key"];
+        trace?: never;
+    };
+    "/api/v1/keys/{id}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Block a key immediately (it stays listed and can be unblocked) */
+        post: operations["block_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/keys/{id}/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unblock a key */
+        post: operations["unblock_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the model catalog */
+        get: operations["list_catalog_models"];
+        put?: never;
+        /** Add a model */
+        post: operations["create_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a model */
+        delete: operations["delete_model"];
+        options?: never;
+        head?: never;
+        /** Change a model's provider, upstream name, fallbacks, prices or enabled state */
+        patch: operations["update_model"];
+        trace?: never;
+    };
+    "/api/v1/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List providers */
+        get: operations["list_providers"];
+        put?: never;
+        /** Add a provider */
+        post: operations["create_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a provider (only once no model uses it) */
+        delete: operations["delete_provider"];
+        options?: never;
+        head?: never;
+        /** Change a provider */
+        patch: operations["update_provider"];
+        trace?: never;
+    };
+    "/api/v1/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List teams: all of them with `teams:read`, otherwise the ones you're on */
+        get: operations["list_teams"];
+        put?: never;
+        /** Create a team */
+        post: operations["create_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a team's models, budget, limits or blocked state (proxy admins only) */
+        patch: operations["update_team"];
+        trace?: never;
+    };
+    "/api/v1/teams/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a team's members */
+        get: operations["list_members"];
+        put?: never;
+        /** Add a member, or change their team role */
+        post: operations["add_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{id}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a member (their personal keys on this team stop working only if you also delete them) */
+        delete: operations["remove_member"];
         options?: never;
         head?: never;
         patch?: never;
@@ -162,7 +325,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all users */
+        /** List users */
         get: operations["list_users"];
         put?: never;
         /** Create a user */
@@ -186,12 +349,29 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Change a user's role and/or activate or deactivate them
-         * @description Either change signs the user out everywhere. You can't demote or deactivate yourself,
-         *     and the last active admin can't be demoted or deactivated.
-         */
+        /** Change a user's name, role, active state or budget */
         patch: operations["update_user"];
+        trace?: never;
+    };
+    "/v1/chat/completions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat completion (OpenAI-compatible)
+         * @description OpenAI's request format for every provider. Failures are retried, then the model's
+         *     fallbacks are tried; `model` in the reply says which model answered.
+         */
+        post: operations["chat_completions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/models": {
@@ -203,8 +383,7 @@ export interface paths {
         };
         /**
          * List models (OpenAI-compatible)
-         * @description Authenticate with `Authorization: Bearer <API key>` or the master key.
-         *     Empty until model providers are configured.
+         * @description The enabled models that this key may use.
          */
         get: operations["list_models"];
         put?: never;
@@ -219,7 +398,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddMember: {
+            role?: components["schemas"]["TeamRole"] | null;
+            /** Format: int32 */
+            user_id: number;
+        };
         ApiKey: {
+            blocked: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -230,13 +415,20 @@ export interface components {
             key_prefix: string;
             /** Format: date-time */
             last_used_at?: string | null;
+            /** Format: double */
+            max_budget?: number | null;
+            models: string[];
             name: string;
-            /** @description Only set when listing everyone's keys */
-            owner_email?: string | null;
-            /** Format: date-time */
-            revoked_at?: string | null;
             /** Format: int32 */
-            user_id: number;
+            rpm_limit?: number | null;
+            /** Format: double */
+            spend: number;
+            /** Format: int64 */
+            team_id?: number | null;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+            /** Format: int32 */
+            user_id?: number | null;
         };
         ChangePassword: {
             current_password: string;
@@ -254,26 +446,61 @@ export interface components {
             /** @example ok */
             status: string;
         };
+        /** @description A model callers can use. `name` is what goes in a request's `model` and in allowlists. */
+        LlmModel: {
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** @description Other model names to try, in order, when this one fails */
+            fallbacks: string[];
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: double
+             * @description USD per 1M input tokens
+             */
+            input_cost_per_mtok?: number | null;
+            /** @example openai/gpt-4o-mini */
+            name: string;
+            /**
+             * Format: double
+             * @description USD per 1M output tokens
+             */
+            output_cost_per_mtok?: number | null;
+            /** Format: int64 */
+            provider_id: number;
+            /**
+             * @description The provider's own name for it
+             * @example gpt-4o-mini
+             */
+            upstream_model: string;
+        };
         LoginRequest: {
-            /** @example admin@company.com */
+            /** @example admin@example.com */
             email: string;
             password: string;
         };
-        /** @description The signed-in user and everything their role allows */
+        /** @description The caller, everything their role allows, and their teams */
         Me: {
             email: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description 0 for the master key
+             */
             id: number;
             name: string;
             permissions: components["schemas"]["Permission"][];
             role: components["schemas"]["Role"];
+            teams: components["schemas"]["MyTeam"][];
         };
-        /** @description One model (none yet: the list fills in once model providers are configured) */
         Model: {
             /** Format: int64 */
             created: number;
+            /** @example openai/gpt-4o-mini */
             id: string;
+            /** @example model */
             object: string;
+            /** @description The provider's name */
             owned_by: string;
         };
         /** @description OpenAI-compatible model list */
@@ -282,29 +509,183 @@ export interface components {
             /** @example list */
             object: string;
         };
+        MyTeam: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            role: components["schemas"]["TeamRole"];
+        };
         NewApiKey: {
+            /**
+             * Format: int64
+             * @description 1 to 3650; omit for no expiry
+             */
+            expires_in_days?: number | null;
+            /** Format: double */
+            max_budget?: number | null;
+            /** @description Allowed models; empty = whatever the team allows. Supports `openai/*` */
+            models?: string[] | null;
+            name: string;
+            /** Format: int32 */
+            rpm_limit?: number | null;
+            /** @description Team key with no user: survives people leaving (needs `team_id`) */
+            service_account?: boolean;
+            /** Format: int64 */
+            team_id?: number | null;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+            /**
+             * Format: int32
+             * @description Owner other than yourself (admins, or team admins for teammates)
+             */
+            user_id?: number | null;
+        };
+        NewLlmModel: {
+            /** @description Defaults to true */
+            enabled?: boolean | null;
+            fallbacks?: string[] | null;
+            /** Format: double */
+            input_cost_per_mtok?: number | null;
+            name: string;
+            /** Format: double */
+            output_cost_per_mtok?: number | null;
+            /** Format: int64 */
+            provider_id: number;
+            upstream_model: string;
+        };
+        NewProvider: {
+            /** @description Omit for servers that take no key */
+            api_key?: string | null;
+            /** @description Up to the version, e.g. `https://api.openai.com/v1` or `https://api.anthropic.com/v1` */
+            base_url: string;
+            /** @description Defaults to true */
+            enabled?: boolean | null;
+            kind: components["schemas"]["ProviderKind"];
+            /** @example openai */
             name: string;
         };
+        NewTeam: {
+            /** Format: double */
+            max_budget?: number | null;
+            models?: string[] | null;
+            name: string;
+            /** Format: int32 */
+            rpm_limit?: number | null;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+        };
         NewUser: {
-            /** @example jane@company.com */
             email: string;
+            /** Format: double */
+            max_budget?: number | null;
             name: string;
             /** @description At least 12 characters */
             password: string;
-            role: components["schemas"]["Role"];
+            role?: components["schemas"]["Role"] | null;
         };
         /** @enum {string} */
-        Permission: "users:read" | "users:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:read" | "models:write" | "settings:write";
+        Permission: "users:read" | "users:write" | "teams:read" | "teams:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:use" | "settings:read" | "settings:write";
+        /** @description The API key is stored encrypted; only its last 4 characters are ever returned. */
+        Provider: {
+            /**
+             * @description `null` = no key (local servers)
+             * @example x7Qa
+             */
+            api_key_last4?: string | null;
+            /** @example https://api.openai.com/v1 */
+            base_url: string;
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ProviderKind"];
+            name: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        ProviderKind: "openai_compatible" | "anthropic";
+        /** @enum {string} */
+        Role: "proxy_admin" | "proxy_admin_viewer" | "internal_user" | "internal_user_viewer";
+        Team: {
+            blocked: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: double */
+            max_budget?: number | null;
+            /** @description Empty = every model */
+            models: string[];
+            name: string;
+            /** Format: int32 */
+            rpm_limit?: number | null;
+            /** Format: double */
+            spend: number;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+        };
+        TeamMember: {
+            email: string;
+            name: string;
+            role: components["schemas"]["TeamRole"];
+            /** Format: int32 */
+            user_id: number;
+        };
         /**
-         * @description A user's role. Deliberately not `PartialEq`: `role == Role::Admin` doesn't compile,
-         *     so every authorization check has to go through [`Role::has`].
-         *     (`sqlx::Type` also lets a `Vec<Role>` bind as `user_role[]`, for `role = ANY($1)`.)
+         * @description Role inside one team. Team admins manage that team's members and keys.
          * @enum {string}
          */
-        Role: "admin" | "viewer" | "member";
+        TeamRole: "team_admin" | "member";
+        UpdateApiKey: {
+            /** Format: double */
+            max_budget?: number | null;
+            models?: string[] | null;
+            name?: string | null;
+            /** Format: int32 */
+            rpm_limit?: number | null;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+        };
+        /** @description Fields to change; omitted fields stay as they are */
+        UpdateLlmModel: {
+            enabled?: boolean | null;
+            fallbacks?: string[] | null;
+            /** Format: double */
+            input_cost_per_mtok?: number | null;
+            /** Format: double */
+            output_cost_per_mtok?: number | null;
+            /** Format: int64 */
+            provider_id?: number | null;
+            upstream_model?: string | null;
+        };
+        /** @description Fields to change; omitted fields stay as they are */
+        UpdateProvider: {
+            /** @description A new key replaces the old one; `""` removes it */
+            api_key?: string | null;
+            base_url?: string | null;
+            enabled?: boolean | null;
+            kind?: components["schemas"]["ProviderKind"] | null;
+            name?: string | null;
+        };
+        UpdateTeam: {
+            blocked?: boolean | null;
+            /** Format: double */
+            max_budget?: number | null;
+            models?: string[] | null;
+            name?: string | null;
+            /** Format: int32 */
+            rpm_limit?: number | null;
+            /** Format: int32 */
+            tpm_limit?: number | null;
+        };
         /** @description Fields to change; omitted fields stay as they are */
         UpdateUser: {
             is_active?: boolean | null;
+            /** Format: double */
+            max_budget?: number | null;
+            name?: string | null;
             role?: components["schemas"]["Role"] | null;
         };
         User: {
@@ -314,8 +695,12 @@ export interface components {
             /** Format: int32 */
             id: number;
             is_active: boolean;
+            /** Format: double */
+            max_budget?: number | null;
             name: string;
             role: components["schemas"]["Role"];
+            /** Format: double */
+            spend: number;
         };
     };
     responses: never;
@@ -359,30 +744,19 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Password changed */
+            /** @description Changed */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Current password is wrong, or the new one is too short */
+            /** @description Wrong current password or too short */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
         };
     };
@@ -399,23 +773,26 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Signed in; the session cookie is set */
-            200: {
+            /** @description Signed in */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Me"];
-                };
+                content?: never;
             };
-            /** @description Wrong email or password, or the account is deactivated */
+            /** @description Wrong email or password */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
+                content?: never;
+            };
+            /** @description Too many failed attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content?: never;
             };
         };
     };
@@ -435,15 +812,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
         };
     };
     me: {
@@ -455,7 +823,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current user */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -469,9 +836,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
         };
     };
@@ -506,41 +871,19 @@ export interface operations {
     };
     list_keys: {
         parameters: {
-            query?: {
-                /** @description `mine` lists only your own keys, even if you may see everyone's */
-                scope?: "mine";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description API keys, newest first */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ApiKey"][];
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Needs `keys:read:own` or `keys:read:all` */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
                 };
             };
         };
@@ -558,7 +901,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Key created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -567,80 +909,476 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedApiKey"];
                 };
             };
-            /** @description Name is missing */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Needs `keys:write:own` */
+            /** @description Not allowed to create this key */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
         };
     };
-    revoke_key: {
+    delete_key: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Key id */
                 id: number;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Revoked (also if it already was) */
+            /** @description Deleted */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Not signed in */
-            401: {
+        };
+    };
+    update_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApiKey"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": string;
+                    "application/json": components["schemas"]["ApiKey"];
                 };
             };
-            /** @description Needs `keys:write:own` or `keys:write:all` */
+        };
+    };
+    block_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+        };
+    };
+    unblock_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+        };
+    };
+    list_catalog_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmModel"][];
+                };
+            };
+            /** @description Needs `settings:read` */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
-            /** @description No such key that you may revoke */
-            404: {
+        };
+    };
+    create_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLlmModel"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": string;
+                    "application/json": components["schemas"]["LlmModel"];
                 };
+            };
+            /** @description Invalid, or no such provider */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Name taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLlmModel"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmModel"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"][];
+                };
+            };
+            /** @description Needs `settings:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProvider"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Name taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Models still use it */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProvider"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+        };
+    };
+    create_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTeam"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            /** @description Name taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeam"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+        };
+    };
+    list_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMember"][];
+                };
+            };
+        };
+    };
+    add_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMember"];
+            };
+        };
+        responses: {
+            /** @description Added or updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -653,7 +1391,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description All users */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -662,23 +1399,12 @@ export interface operations {
                     "application/json": components["schemas"]["User"][];
                 };
             };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
             /** @description Needs `users:read` */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
         };
     };
@@ -695,7 +1421,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description User created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -704,41 +1429,12 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
-            /** @description Invalid name, email or password */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Not signed in */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Needs `users:write` */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
             /** @description Email already exists */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
         };
     };
@@ -747,7 +1443,6 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description User id */
                 id: number;
             };
             cookie?: never;
@@ -758,7 +1453,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated user */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -767,41 +1461,84 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
-            /** @description Would demote or deactivate yourself, or leave no active admin */
+            /** @description Would leave no active proxy_admin */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
-            /** @description Not signed in */
+        };
+    };
+    chat_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description OpenAI chat completion request: `model`, `messages`, optional `stream`, `tools`, … */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description `chat.completion` JSON, or `text/event-stream` of `chat.completion.chunk`s */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid or expired API key */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
-            /** @description Needs `users:write` */
+            /** @description Key blocked, or this key may not use the model */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
-            /** @description No such user */
+            /** @description No such model, or it is disabled */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
+                content?: never;
+            };
+            /** @description Budget used up or rate limit reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content?: never;
+            };
+            /** @description The provider returned an error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No provider could answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -814,7 +1551,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Available models */
+            /** @description Models this key may use */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -823,23 +1560,26 @@ export interface operations {
                     "application/json": components["schemas"]["ModelList"];
                 };
             };
-            /** @description Missing, invalid, revoked or expired API key */
+            /** @description Missing, invalid or expired API key */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
-                };
+                content?: never;
             };
-            /** @description The key's owner lacks `models:read` */
+            /** @description Key blocked, or its owner may not call models */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "text/plain": string;
+                content?: never;
+            };
+            /** @description Budget used up or rate limit reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content?: never;
             };
         };
     };
