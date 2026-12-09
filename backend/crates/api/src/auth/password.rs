@@ -15,6 +15,12 @@ pub fn hash(password: &str) -> AppResult<String> {
             "Passwords need at least {MIN_LENGTH} characters"
         )));
     }
+    hash_unchecked(password)
+}
+
+/// Hashes without the 12-character rule. For the built-in admin login, whose
+/// password is a short, shared default (`admin`) set on purpose.
+pub fn hash_unchecked(password: &str) -> AppResult<String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)

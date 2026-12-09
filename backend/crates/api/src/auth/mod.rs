@@ -16,37 +16,27 @@ use ullm_core::{
 
 pub use principal::Principal;
 
-/// When there is no active proxy_admin, create (or promote) `ADMIN_EMAIL` with `ADMIN_PASSWORD`.
+/// Ensures the built-in admin login exists on every startup, in local and production.
+/// Defaults to `admin@example.com` / `admin`; override with `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
+/// The password is (re)set to this value on every start, so the login always works.
 pub async fn bootstrap_admin(db: &PgPool) {
-    let admins: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE is_active AND role = 'proxy_admin'")
-            .fetch_one(db)
-            .await
-            .expect("Failed to count admins");
-    if admins > 0 {
-        return;
-    }
-    let (Ok(email), Ok(pw)) = (
-        std::env::var("ADMIN_EMAIL"),
-        std::env::var("ADMIN_PASSWORD"),
-    ) else {
-        tracing::warn!(
-            "No active admin: set ADMIN_EMAIL and ADMIN_PASSWORD, or create one with ULLM_MASTER_KEY"
-        );
-        return;
-    };
-    let hash = password::hash(&pw).expect("ADMIN_PASSWORD needs at least 12 characters");
+    let email = std::env::var("ADMIN_EMAIL").unwrap_or_else(|_| "admin@example.com".into());
+    let pw = std::env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "admin".into());
+    let email = email.trim();
+    // hash_unchecked so the short, shared default `admin` is allowed here;
+    // the 12-character rule still applies to real users and password changes.
+    let hash = password::hash_unchecked(pw.trim()).expect("hashing the admin password");
     sqlx::query(
         "INSERT INTO users (name, email, password_hash, role) VALUES ('Admin', $1, $2, 'proxy_admin')
          ON CONFLICT ((lower(email))) DO UPDATE
          SET role = 'proxy_admin', is_active = true, password_hash = EXCLUDED.password_hash",
     )
-    .bind(email.trim())
+    .bind(email)
     .bind(hash)
     .execute(db)
     .await
     .expect("Failed to create the admin");
-    tracing::info!("Created admin {email}");
+    tracing::info!("Admin login ready: {email}");
 }
 
 /// The caller's role in a team, if they're on it.

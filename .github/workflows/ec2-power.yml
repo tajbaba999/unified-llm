@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ID: ${{ vars.EC2_INSTANCE_ID }}
-      URL: https://${{ vars.DOMAIN }}
+      URL: https://${{ vars.API_DOMAIN }}
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:

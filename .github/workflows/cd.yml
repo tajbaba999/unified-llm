@@ -106,6 +106,9 @@ jobs:
 
       - name: Smoke test from outside
         run: |
-          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${{ vars.DOMAIN }}/api/v1/health"
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${{ vars.API_DOMAIN }}/api/v1/health"
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${{ vars.APP_DOMAIN }}/"
+          # The dashboard's API calls must reach the backend
+          curl -fsS "https://${{ vars.APP_DOMAIN }}/api/v1/health"
           # Deny by default: the gateway must reject calls without a key
-          test "$(curl -s -o /dev/null -w '%{http_code}' https://${{ vars.DOMAIN }}/v1/models)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' https://${{ vars.API_DOMAIN }}/v1/models)" = 401

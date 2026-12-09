@@ -35,13 +35,16 @@ else
 fi
 
 # Stop here, with the current version still running, if a required setting is missing
-grep -q '^DOMAIN=.' .env || { echo "❌ Set /unified-llm/DOMAIN in Parameter Store"; exit 1; }
+for var in API_DOMAIN APP_DOMAIN; do
+  grep -q "^$var=." .env || { echo "❌ Set /unified-llm/$var in Parameter Store"; exit 1; }
+done
 grep -Eq '^ULLM_ENCRYPTION_KEY=[0-9a-fA-F]{64}$' .env || {
   echo "❌ Set /unified-llm/ULLM_ENCRYPTION_KEY in Parameter Store (SecureString, from: openssl rand -hex 32)"
   exit 1
 }
 
-DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2)
+API_DOMAIN=$(grep '^API_DOMAIN=' .env | cut -d= -f2)
+APP_DOMAIN=$(grep '^APP_DOMAIN=' .env | cut -d= -f2)
 
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
 
@@ -52,10 +55,12 @@ up() {
   TAG="$1" docker compose -f compose.prod.yaml up -d --remove-orphans
 }
 
-# Through Caddy, like a real visitor (the first deploy also waits for the HTTPS certificate)
+# Through Caddy, like a real visitor, on both domains
+# (the first deploy also waits for the HTTPS certificates)
 healthy() {
   for _ in $(seq 1 60); do
-    if curl -fsS --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/v1/health" > /dev/null; then
+    if curl -fsS --resolve "$API_DOMAIN:443:127.0.0.1" "https://$API_DOMAIN/api/v1/health" > /dev/null &&
+       curl -fsS --resolve "$APP_DOMAIN:443:127.0.0.1" "https://$APP_DOMAIN/api/v1/health" > /dev/null; then
       return 0
     fi
     sleep 2
