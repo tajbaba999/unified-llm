@@ -5,12 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Boxes,
+  Building2,
   ChartLine,
   ChevronsUpDown,
   House,
   KeyRound,
   LockKeyhole,
   LogOut,
+  Server,
   Settings,
   Users,
   type LucideIcon,
@@ -38,7 +41,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { canAny } from "@/lib/permissions";
+import { canAny, roleLabel } from "@/lib/permissions";
 
 type NavItem = {
   title: string;
@@ -46,19 +49,27 @@ type NavItem = {
   icon: LucideIcon;
   /** Shown when the user has any of these; omitted = everyone */
   anyOf?: Permission[];
+  /** Custom predicate, for things permissions alone don't decide (e.g. team membership) */
+  show?: (me: Me) => boolean;
 };
 
 const nav: NavItem[] = [
   { title: "Home", href: "/", icon: House },
-  { title: "API keys", href: "/keys", icon: KeyRound, anyOf: ["keys:read:own", "keys:read:all"] },
   { title: "Usage", href: "/usage", icon: ChartLine, anyOf: ["usage:read:own"] },
+  { title: "API keys", href: "/keys", icon: KeyRound, anyOf: ["keys:read:own", "keys:read:all"] },
+  // Team admins and members see their own teams even without the global teams:read.
+  { title: "Teams", href: "/teams", icon: Building2, show: (me) => canAny(me, ["teams:read"]) || me.teams.length > 0 },
   { title: "Users", href: "/users", icon: Users, anyOf: ["users:read"] },
-  { title: "Settings", href: "/settings", icon: Settings, anyOf: ["settings:write"] },
+  { title: "Models", href: "/models", icon: Boxes, anyOf: ["settings:read"] },
+  { title: "Providers", href: "/providers", icon: Server, anyOf: ["settings:read"] },
+  { title: "Settings", href: "/settings", icon: Settings, anyOf: ["settings:read"] },
 ];
 
 export function AppSidebar({ me }: { me: Me }) {
   const pathname = usePathname();
-  const items = nav.filter((item) => !item.anyOf || canAny(me, item.anyOf));
+  const items = nav.filter((item) =>
+    item.show ? item.show(me) : !item.anyOf || canAny(me, item.anyOf),
+  );
 
   return (
     <Sidebar>
@@ -108,9 +119,7 @@ function UserMenu({ me }: { me: Me }) {
               <span className="truncate font-medium">{me.name}</span>
               <span className="truncate text-xs text-muted-foreground">{me.email}</span>
             </div>
-            <Badge variant="secondary" className="capitalize">
-              {me.role}
-            </Badge>
+            <Badge variant="secondary">{roleLabel(me.role)}</Badge>
             <ChevronsUpDown className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="min-w-56">

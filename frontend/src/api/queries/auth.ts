@@ -30,7 +30,8 @@ export function useLogin() {
   return useMutation({
     mutationFn: (body: LoginRequest) =>
       unwrap(api.POST("/api/v1/auth/login", { body })),
-    onSuccess: (me) => queryClient.setQueryData(meKey, me),
+    // Login only sets the session cookie (204, no body): load who we are from /auth/me.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: meKey }),
   });
 }
 

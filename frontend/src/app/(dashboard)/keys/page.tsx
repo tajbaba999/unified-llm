@@ -1,12 +1,23 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Copy, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
-import { useCreateKey, useKeys, useRevokeKey, type ApiKey } from "@/api/queries/keys";
+import {
+  useCreateKey,
+  useDeleteKey,
+  useKeys,
+  useSetKeyBlocked,
+  useUpdateKey,
+  type ApiKey,
+  type NewApiKey,
+} from "@/api/queries/keys";
+import { useTeams } from "@/api/queries/teams";
+import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
+import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +32,13 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -30,21 +48,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Can, useCan, useCanAny } from "@/lib/permissions";
+import { formatDate, optionalNumber, splitList } from "@/lib/format";
+import { useCan, useCanAny } from "@/lib/permissions";
 
 export default function KeysPage() {
   if (!useCanAny("keys:read:own", "keys:read:all")) return <NoAccess />;
   return <Keys />;
 }
 
-function formatDate(iso: string | null | undefined) {
-  return iso
-    ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : "Never";
-}
-
-function status(key: ApiKey) {
-  if (key.revoked_at) return "Revoked";
+function keyStatus(key: ApiKey): "Active" | "Blocked" | "Expired" {
+  if (key.blocked) return "Blocked";
   if (key.expires_at && new Date(key.expires_at) <= new Date()) return "Expired";
   return "Active";
 }
@@ -52,12 +65,36 @@ function status(key: ApiKey) {
 function Keys() {
   const { data: me } = useMe();
   const seesAll = useCan("keys:read:all");
-  const canWriteOwn = useCan("keys:write:own");
   const canWriteAll = useCan("keys:write:all");
+  const canWriteOwn = useCan("keys:write:own");
+  const canCreate = useCanAny("keys:write:own", "keys:write:all");
   const { data: keys, isPending, isError, refetch } = useKeys();
+  // Readable by anyone who can see keys; used to name owners/teams. Users need users:read.
+  const { data: teams } = useTeams();
+  const { data: users } = useUsers(useCan("users:read"));
 
-  const canRevoke = (key: ApiKey) =>
-    canWriteAll || (canWriteOwn && key.user_id === me?.id);
+  const teamName = useMemo(
+    () => new Map((teams ?? []).map((t) => [t.id, t.name])),
+    [teams],
+  );
+  const userName = useMemo(
+    () => new Map((users ?? []).map((u) => [u.id, u.name])),
+    [users],
+  );
+
+  const isTeamAdminOf = (teamId: number) =>
+    !!me?.teams.some((t) => t.id === teamId && t.role === "team_admin");
+
+  const canManage = (key: ApiKey) =>
+    canWriteAll ||
+    (canWriteOwn && key.user_id === me?.id) ||
+    (key.team_id != null && isTeamAdminOf(key.team_id));
+
+  function ownerLabel(key: ApiKey) {
+    if (key.user_id == null) return key.team_id != null ? "Service account" : "—";
+    if (key.user_id === me?.id) return "You";
+    return userName.get(key.user_id) ?? `User #${key.user_id}`;
+  }
 
   return (
     <div className="space-y-6">
@@ -69,9 +106,7 @@ function Keys() {
             OpenAI-compatible API.
           </p>
         </div>
-        <Can permission="keys:write:own">
-          <CreateKeyDialog />
-        </Can>
+        {canCreate && <CreateKeyDialog />}
       </div>
 
       {isPending ? (
@@ -91,31 +126,65 @@ function Keys() {
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead>Key</TableHead>
-              {seesAll && <TableHead>Owner</TableHead>}
-              <TableHead>Created</TableHead>
-              <TableHead>Last used</TableHead>
+              <TableHead>Owner</TableHead>
+              <TableHead>Models</TableHead>
+              <TableHead>Spend</TableHead>
+              <TableHead className="text-right">RPM / TPM</TableHead>
+              <TableHead>Expires</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="w-0" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {keys.map((key) => (
-              <TableRow key={key.id}>
-                <TableCell className="font-medium">{key.name}</TableCell>
-                <TableCell className="font-mono text-xs">{key.key_prefix}…</TableCell>
-                {seesAll && <TableCell>{key.owner_email}</TableCell>}
-                <TableCell>{formatDate(key.created_at)}</TableCell>
-                <TableCell>{formatDate(key.last_used_at)}</TableCell>
-                <TableCell>
-                  <Badge variant={status(key) === "Active" ? "secondary" : "outline"}>
-                    {status(key)}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  {!key.revoked_at && canRevoke(key) && <RevokeKeyButton apiKey={key} />}
-                </TableCell>
-              </TableRow>
-            ))}
+            {keys.map((key) => {
+              const status = keyStatus(key);
+              return (
+                <TableRow key={key.id}>
+                  <TableCell className="font-medium">{key.name}</TableCell>
+                  <TableCell className="font-mono text-xs">{key.key_prefix}…</TableCell>
+                  <TableCell>
+                    <div>{ownerLabel(key)}</div>
+                    {key.team_id != null && (
+                      <div className="text-xs text-muted-foreground">
+                        {teamName.get(key.team_id) ?? `Team #${key.team_id}`}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground" title={key.models.join(", ")}>
+                    {key.models.length ? `${key.models.length} allowed` : "All"}
+                  </TableCell>
+                  <TableCell>
+                    <SpendBudget spend={key.spend} max={key.max_budget} />
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {(key.rpm_limit ?? "—") + " / " + (key.tpm_limit ?? "—")}
+                  </TableCell>
+                  <TableCell>{formatDate(key.expires_at, "Never")}</TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        status === "Active"
+                          ? "secondary"
+                          : status === "Blocked"
+                            ? "destructive"
+                            : "outline"
+                      }
+                    >
+                      {status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="flex justify-end gap-1">
+                    {canManage(key) && (
+                      <>
+                        <EditKeyDialog apiKey={key} />
+                        <BlockKeyButton apiKey={key} />
+                        <DeleteKeyButton apiKey={key} />
+                      </>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}
@@ -124,23 +193,68 @@ function Keys() {
 }
 
 function CreateKeyDialog() {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
+  const { data: me } = useMe();
+  const canWriteAll = useCan("keys:write:all");
+  const { data: teams } = useTeams();
+  const { data: users } = useUsers(canWriteAll);
   const create = useCreateKey();
   const fullKey = create.data?.key; // only ever in this response
 
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [teamId, setTeamId] = useState(0); // 0 = personal
+  const [ownerId, setOwnerId] = useState<number | null>(null);
+  const [serviceAccount, setServiceAccount] = useState(false);
+  const [models, setModels] = useState("");
+  const [budget, setBudget] = useState("");
+  const [rpm, setRpm] = useState("");
+  const [tpm, setTpm] = useState("");
+  const [days, setDays] = useState("");
+
+  const teamItems = [
+    { value: 0, label: "Personal (no team)" },
+    ...(teams ?? []).map((t) => ({ value: t.id, label: t.name })),
+  ];
+  const ownerItems = (users ?? []).map((u) => ({ value: u.id, label: `${u.name} · ${u.email}` }));
+
+  function reset() {
+    setName("");
+    setTeamId(0);
+    setOwnerId(null);
+    setServiceAccount(false);
+    setModels("");
+    setBudget("");
+    setRpm("");
+    setTpm("");
+    setDays("");
+    create.reset();
+  }
+
   function onOpenChange(next: boolean) {
     setOpen(next);
-    if (!next) {
-      // Forget the key as soon as the dialog closes
-      setName("");
-      create.reset();
-    }
+    if (!next) reset();
   }
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    create.mutate(name.trim());
+    const body: NewApiKey = { name: name.trim() };
+    if (teamId > 0) body.team_id = teamId;
+    if (serviceAccount && teamId > 0) {
+      body.service_account = true;
+    } else if (canWriteAll && ownerId && ownerId !== me?.id) {
+      body.user_id = ownerId;
+    }
+    const m = splitList(models);
+    if (m.length) body.models = m;
+    const b = optionalNumber(budget);
+    if (b != null) body.max_budget = b;
+    const r = optionalNumber(rpm);
+    if (r != null) body.rpm_limit = r;
+    const t = optionalNumber(tpm);
+    if (t != null) body.tpm_limit = t;
+    const d = optionalNumber(days);
+    if (d != null) body.expires_in_days = d;
+    create.mutate(body);
   }
 
   function copy() {
@@ -157,7 +271,7 @@ function CreateKeyDialog() {
         <Plus />
         Create key
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         {fullKey ? (
           <>
             <DialogHeader>
@@ -187,7 +301,7 @@ function CreateKeyDialog() {
             <FieldGroup>
               <DialogHeader>
                 <DialogTitle>Create API key</DialogTitle>
-                <DialogDescription>Name it after what will use it.</DialogDescription>
+                <DialogDescription>Leave limits blank for no limit.</DialogDescription>
               </DialogHeader>
               <Field>
                 <FieldLabel htmlFor="key-name">Name</FieldLabel>
@@ -199,6 +313,120 @@ function CreateKeyDialog() {
                   required
                 />
               </Field>
+              {teamItems.length > 1 && (
+                <Field>
+                  <FieldLabel htmlFor="key-team">Team</FieldLabel>
+                  <Select
+                    items={teamItems}
+                    value={teamId}
+                    onValueChange={(id) => {
+                      if (id == null) return;
+                      setTeamId(id as number);
+                      if (id === 0) setServiceAccount(false);
+                    }}
+                  >
+                    <SelectTrigger id="key-team">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {teamItems.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              {canWriteAll && !serviceAccount && ownerItems.length > 0 && (
+                <Field>
+                  <FieldLabel htmlFor="key-owner">Owner</FieldLabel>
+                  <Select
+                    items={[{ value: 0, label: "Me" }, ...ownerItems]}
+                    value={ownerId ?? 0}
+                    onValueChange={(id) => setOwnerId(id === 0 ? null : (id as number))}
+                  >
+                    <SelectTrigger id="key-owner">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[{ value: 0, label: "Me" }, ...ownerItems].map((u) => (
+                        <SelectItem key={u.value} value={u.value}>
+                          {u.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              {teamId > 0 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={serviceAccount}
+                    onChange={(e) => setServiceAccount(e.target.checked)}
+                  />
+                  Service-account key (belongs to the team, survives people leaving)
+                </label>
+              )}
+              <Field>
+                <FieldLabel htmlFor="key-models">Allowed models</FieldLabel>
+                <Input
+                  id="key-models"
+                  className="font-mono"
+                  placeholder="comma-separated; blank = whatever the team allows"
+                  value={models}
+                  onChange={(e) => setModels(e.target.value)}
+                />
+              </Field>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Field>
+                  <FieldLabel htmlFor="key-budget">Budget $</FieldLabel>
+                  <Input
+                    id="key-budget"
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="none"
+                    value={budget}
+                    onChange={(e) => setBudget(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="key-rpm">RPM</FieldLabel>
+                  <Input
+                    id="key-rpm"
+                    type="number"
+                    min="0"
+                    placeholder="none"
+                    value={rpm}
+                    onChange={(e) => setRpm(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="key-tpm">TPM</FieldLabel>
+                  <Input
+                    id="key-tpm"
+                    type="number"
+                    min="0"
+                    placeholder="none"
+                    value={tpm}
+                    onChange={(e) => setTpm(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="key-days">Expires (days)</FieldLabel>
+                  <Input
+                    id="key-days"
+                    type="number"
+                    min="1"
+                    max="3650"
+                    placeholder="never"
+                    value={days}
+                    onChange={(e) => setDays(e.target.value)}
+                  />
+                </Field>
+              </div>
               {create.error && (
                 <p role="alert" className="text-sm text-destructive">
                   {errorMessage(create.error)}
@@ -217,38 +445,186 @@ function CreateKeyDialog() {
   );
 }
 
-function RevokeKeyButton({ apiKey }: { apiKey: ApiKey }) {
+function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
   const [open, setOpen] = useState(false);
-  const revoke = useRevokeKey();
+  const [name, setName] = useState(apiKey.name);
+  const [models, setModels] = useState(apiKey.models.join(", "));
+  const [budget, setBudget] = useState(apiKey.max_budget?.toString() ?? "");
+  const [rpm, setRpm] = useState(apiKey.rpm_limit?.toString() ?? "");
+  const [tpm, setTpm] = useState(apiKey.tpm_limit?.toString() ?? "");
+  const update = useUpdateKey();
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      setName(apiKey.name);
+      setModels(apiKey.models.join(", "));
+      setBudget(apiKey.max_budget?.toString() ?? "");
+      setRpm(apiKey.rpm_limit?.toString() ?? "");
+      setTpm(apiKey.tpm_limit?.toString() ?? "");
+      update.reset();
+    }
+  }
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    update.mutate(
+      {
+        id: apiKey.id,
+        name: name.trim(),
+        models: splitList(models),
+        max_budget: optionalNumber(budget),
+        rpm_limit: optionalNumber(rpm),
+        tpm_limit: optionalNumber(tpm),
+      },
+      {
+        onSuccess: () => {
+          toast.success(`“${name.trim()}” saved`);
+          onOpenChange(false);
+        },
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" />}>Edit</DialogTrigger>
+      <DialogContent>
+        <form onSubmit={onSubmit}>
+          <FieldGroup>
+            <DialogHeader>
+              <DialogTitle>Edit “{apiKey.name}”</DialogTitle>
+              <DialogDescription>Leave a limit blank for no limit.</DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor="edit-key-name">Name</FieldLabel>
+              <Input
+                id="edit-key-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="edit-key-models">Allowed models</FieldLabel>
+              <Input
+                id="edit-key-models"
+                className="font-mono"
+                placeholder="comma-separated; blank = whatever the team allows"
+                value={models}
+                onChange={(e) => setModels(e.target.value)}
+              />
+            </Field>
+            <div className="grid grid-cols-3 gap-3">
+              <Field>
+                <FieldLabel htmlFor="edit-key-budget">Budget $</FieldLabel>
+                <Input
+                  id="edit-key-budget"
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="none"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-key-rpm">RPM</FieldLabel>
+                <Input
+                  id="edit-key-rpm"
+                  type="number"
+                  min="0"
+                  placeholder="none"
+                  value={rpm}
+                  onChange={(e) => setRpm(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-key-tpm">TPM</FieldLabel>
+                <Input
+                  id="edit-key-tpm"
+                  type="number"
+                  min="0"
+                  placeholder="none"
+                  value={tpm}
+                  onChange={(e) => setTpm(e.target.value)}
+                />
+              </Field>
+            </div>
+            {update.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage(update.error)}
+              </p>
+            )}
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button type="submit" disabled={update.isPending}>
+                {update.isPending ? "Saving…" : "Save"}
+              </Button>
+            </DialogFooter>
+          </FieldGroup>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BlockKeyButton({ apiKey }: { apiKey: ApiKey }) {
+  const setBlocked = useSetKeyBlocked();
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={setBlocked.isPending}
+      onClick={() =>
+        setBlocked.mutate(
+          { id: apiKey.id, blocked: !apiKey.blocked },
+          {
+            onSuccess: () =>
+              toast.success(`“${apiKey.name}” ${apiKey.blocked ? "unblocked" : "blocked"}`),
+            onError: (error) => toast.error(errorMessage(error)),
+          },
+        )
+      }
+    >
+      {apiKey.blocked ? "Unblock" : "Block"}
+    </Button>
+  );
+}
+
+function DeleteKeyButton({ apiKey }: { apiKey: ApiKey }) {
+  const [open, setOpen] = useState(false);
+  const del = useDeleteKey();
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button variant="ghost" size="sm" className="text-destructive" />}>
-        Revoke
+        Delete
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Revoke “{apiKey.name}”?</DialogTitle>
+          <DialogTitle>Delete “{apiKey.name}”?</DialogTitle>
           <DialogDescription>
-            Anything using this key stops working immediately. This can&apos;t be undone.
+            Anything using this key stops working immediately. This can&apos;t be undone — to pause
+            it instead, block it.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
           <Button
             variant="destructive"
-            disabled={revoke.isPending}
+            disabled={del.isPending}
             onClick={() =>
-              revoke.mutate(apiKey.id, {
+              del.mutate(apiKey.id, {
                 onSuccess: () => {
                   setOpen(false);
-                  toast.success(`“${apiKey.name}” revoked`);
+                  toast.success(`“${apiKey.name}” deleted`);
                 },
                 onError: (error) => toast.error(errorMessage(error)),
               })
             }
           >
-            Revoke key
+            Delete key
           </Button>
         </DialogFooter>
       </DialogContent>

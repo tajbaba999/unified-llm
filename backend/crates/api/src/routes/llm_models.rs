@@ -36,7 +36,9 @@ fn no_such_provider(e: sqlx::Error) -> AppError {
 }
 
 /// List the model catalog
-#[utoipa::path(get, path = "/api/v1/models", tag = "models",
+// Distinct operation_id: the gateway's `/v1/models` also uses `list_models`, and
+// duplicate operationIds make the merged OpenAPI doc (and its generated types) invalid.
+#[utoipa::path(get, path = "/api/v1/models", tag = "models", operation_id = "list_catalog_models",
     responses((status = 200, body = Vec<LlmModel>), (status = 403, description = "Needs `settings:read`")))]
 pub async fn list_models(State(db): State<PgPool>, p: Principal) -> AppResult<Json<Vec<LlmModel>>> {
     p.require(Permission::SettingsRead)?;

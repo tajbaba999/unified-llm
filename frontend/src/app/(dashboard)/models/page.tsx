@@ -1,0 +1,368 @@
+"use client";
+
+import { useMemo, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
+import { toast } from "sonner";
+import { errorMessage } from "@/api/client";
+import {
+  useCreateModel,
+  useDeleteModel,
+  useModels,
+  useUpdateModel,
+  type LlmModel,
+} from "@/api/queries/models";
+import { useProviders } from "@/api/queries/providers";
+import { NoAccess } from "@/components/no-access";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { formatMoney, optionalNumber, splitList } from "@/lib/format";
+import { Can, useCan } from "@/lib/permissions";
+
+export default function ModelsPage() {
+  if (!useCan("settings:read")) return <NoAccess />;
+  return <Models />;
+}
+
+function Models() {
+  const canWrite = useCan("settings:write");
+  const { data: models, isPending, isError, refetch } = useModels();
+  const { data: providers } = useProviders();
+  const update = useUpdateModel();
+
+  const providerName = useMemo(() => {
+    const map = new Map((providers ?? []).map((p) => [p.id, p.name]));
+    return (id: number) => map.get(id) ?? `Provider #${id}`;
+  }, [providers]);
+
+  function toggle(model: LlmModel) {
+    update.mutate(
+      { id: model.id, enabled: !model.enabled },
+      {
+        onSuccess: () => toast.success(`${model.name} ${model.enabled ? "disabled" : "enabled"}`),
+        onError: (error) => toast.error(errorMessage(error)),
+      },
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Models</h1>
+          <p className="text-sm text-muted-foreground">
+            The catalog callers pick from. <span className="font-mono text-xs">name</span> is what
+            goes in a request&apos;s <span className="font-mono text-xs">model</span> and in
+            allow-lists.
+          </p>
+        </div>
+        <Can permission="settings:write">
+          <ModelDialog providers={providers ?? []} />
+        </Can>
+      </div>
+
+      {isPending ? (
+        <Skeleton className="h-32 w-full" />
+      ) : isError ? (
+        <p className="text-destructive">
+          Failed to load models.{" "}
+          <Button variant="link" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </p>
+      ) : models.length === 0 ? (
+        <p className="text-muted-foreground">
+          No models yet.{" "}
+          {canWrite && (providers?.length ? "Add one above." : "Add a provider first.")}
+        </p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Provider</TableHead>
+              <TableHead>Upstream</TableHead>
+              <TableHead>Fallbacks</TableHead>
+              <TableHead className="text-right">In $/Mtok</TableHead>
+              <TableHead className="text-right">Out $/Mtok</TableHead>
+              <TableHead>Status</TableHead>
+              {canWrite && <TableHead className="w-0" />}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {models.map((model) => (
+              <TableRow key={model.id}>
+                <TableCell className="font-mono text-xs font-medium">{model.name}</TableCell>
+                <TableCell>{providerName(model.provider_id)}</TableCell>
+                <TableCell className="font-mono text-xs">{model.upstream_model}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {model.fallbacks.length ? model.fallbacks.join(", ") : "—"}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatMoney(model.input_cost_per_mtok)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatMoney(model.output_cost_per_mtok)}
+                </TableCell>
+                <TableCell>
+                  <Badge variant={model.enabled ? "secondary" : "outline"}>
+                    {model.enabled ? "Enabled" : "Disabled"}
+                  </Badge>
+                </TableCell>
+                {canWrite && (
+                  <TableCell className="flex justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={update.isPending}
+                      onClick={() => toggle(model)}
+                    >
+                      {model.enabled ? "Disable" : "Enable"}
+                    </Button>
+                    <ModelDialog providers={providers ?? []} model={model} />
+                    <DeleteModelButton model={model} />
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+type ProviderOption = { id: number; name: string };
+
+function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?: LlmModel }) {
+  const editing = !!model;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(model?.name ?? "");
+  const [providerId, setProviderId] = useState<number | null>(
+    model?.provider_id ?? providers[0]?.id ?? null,
+  );
+  const [upstream, setUpstream] = useState(model?.upstream_model ?? "");
+  const [fallbacks, setFallbacks] = useState((model?.fallbacks ?? []).join(", "));
+  const [inCost, setInCost] = useState(model?.input_cost_per_mtok?.toString() ?? "");
+  const [outCost, setOutCost] = useState(model?.output_cost_per_mtok?.toString() ?? "");
+  const create = useCreateModel();
+  const update = useUpdateModel();
+  const pending = create.isPending || update.isPending;
+  const error = create.error ?? update.error;
+
+  const providerItems = providers.map((p) => ({ value: p.id, label: p.name }));
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      setName(model?.name ?? "");
+      setProviderId(model?.provider_id ?? providers[0]?.id ?? null);
+      setUpstream(model?.upstream_model ?? "");
+      setFallbacks((model?.fallbacks ?? []).join(", "));
+      setInCost(model?.input_cost_per_mtok?.toString() ?? "");
+      setOutCost(model?.output_cost_per_mtok?.toString() ?? "");
+      create.reset();
+      update.reset();
+    }
+  }
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (providerId == null) return;
+    const common = {
+      provider_id: providerId,
+      upstream_model: upstream.trim(),
+      fallbacks: splitList(fallbacks),
+      input_cost_per_mtok: optionalNumber(inCost),
+      output_cost_per_mtok: optionalNumber(outCost),
+    };
+    const done = () => {
+      toast.success(`${name.trim()} saved`);
+      onOpenChange(false);
+    };
+    if (editing) {
+      update.mutate({ id: model.id, ...common }, { onSuccess: done });
+    } else {
+      create.mutate({ name: name.trim(), ...common }, { onSuccess: done });
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger
+        render={editing ? <Button variant="ghost" size="sm" /> : <Button disabled={!providers.length} />}
+      >
+        {editing ? "Edit" : <><Plus />Add model</>}
+      </DialogTrigger>
+      <DialogContent>
+        <form onSubmit={onSubmit}>
+          <FieldGroup>
+            <DialogHeader>
+              <DialogTitle>{editing ? "Edit model" : "Add model"}</DialogTitle>
+              <DialogDescription>
+                {editing
+                  ? "A model's name can't change once callers use it."
+                  : "Give it a name callers will use, e.g. openai/gpt-4o-mini."}
+              </DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor="model-name">Name</FieldLabel>
+              <Input
+                id="model-name"
+                className="font-mono"
+                placeholder="openai/gpt-4o-mini"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={editing}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-provider">Provider</FieldLabel>
+              <Select
+                items={providerItems}
+                value={providerId ?? undefined}
+                onValueChange={(id) => id != null && setProviderId(id as number)}
+              >
+                <SelectTrigger id="model-provider">
+                  <SelectValue placeholder="Pick a provider" />
+                </SelectTrigger>
+                <SelectContent>
+                  {providerItems.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-upstream">Upstream model</FieldLabel>
+              <Input
+                id="model-upstream"
+                className="font-mono"
+                placeholder="gpt-4o-mini"
+                value={upstream}
+                onChange={(e) => setUpstream(e.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-fallbacks">Fallbacks</FieldLabel>
+              <Input
+                id="model-fallbacks"
+                className="font-mono"
+                placeholder="comma-separated model names, tried in order"
+                value={fallbacks}
+                onChange={(e) => setFallbacks(e.target.value)}
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field>
+                <FieldLabel htmlFor="model-in">Input $ / 1M tokens</FieldLabel>
+                <Input
+                  id="model-in"
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="optional"
+                  value={inCost}
+                  onChange={(e) => setInCost(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="model-out">Output $ / 1M tokens</FieldLabel>
+                <Input
+                  id="model-out"
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="optional"
+                  value={outCost}
+                  onChange={(e) => setOutCost(e.target.value)}
+                />
+              </Field>
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage(error, "A model with that name already exists.")}
+              </p>
+            )}
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button type="submit" disabled={pending}>
+                {pending ? "Saving…" : editing ? "Save" : "Add model"}
+              </Button>
+            </DialogFooter>
+          </FieldGroup>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteModelButton({ model }: { model: LlmModel }) {
+  const [open, setOpen] = useState(false);
+  const del = useDeleteModel();
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" className="text-destructive" />}>
+        Delete
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete “{model.name}”?</DialogTitle>
+          <DialogDescription>
+            Callers using this model name will get an error. This can&apos;t be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+          <Button
+            variant="destructive"
+            disabled={del.isPending}
+            onClick={() =>
+              del.mutate(model.id, {
+                onSuccess: () => {
+                  setOpen(false);
+                  toast.success(`“${model.name}” deleted`);
+                },
+                onError: (error) => toast.error(errorMessage(error)),
+              })
+            }
+          >
+            Delete model
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
