@@ -62,6 +62,7 @@ impl Metrics {
     }
 
     /// Record one finished request. `status` is "success" or e.g. "error_502".
+    #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &self,
         model: &str,
