@@ -17,6 +17,7 @@ import {
 import { useTeams } from "@/api/queries/teams";
 import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
+import { BudgetResetField } from "@/components/budget-reset-field";
 import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -154,7 +155,7 @@ function Keys() {
                     {key.models.length ? `${key.models.length} allowed` : "All"}
                   </TableCell>
                   <TableCell>
-                    <SpendBudget spend={key.spend} max={key.max_budget} />
+                    <SpendBudget spend={key.spend} max={key.max_budget} resetAt={key.budget_reset_at} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {(key.rpm_limit ?? "—") + " / " + (key.tpm_limit ?? "—")}
@@ -207,6 +208,7 @@ function CreateKeyDialog() {
   const [serviceAccount, setServiceAccount] = useState(false);
   const [models, setModels] = useState("");
   const [budget, setBudget] = useState("");
+  const [period, setPeriod] = useState("");
   const [rpm, setRpm] = useState("");
   const [tpm, setTpm] = useState("");
   const [days, setDays] = useState("");
@@ -224,6 +226,7 @@ function CreateKeyDialog() {
     setServiceAccount(false);
     setModels("");
     setBudget("");
+    setPeriod("");
     setRpm("");
     setTpm("");
     setDays("");
@@ -248,6 +251,7 @@ function CreateKeyDialog() {
     if (m.length) body.models = m;
     const b = optionalNumber(budget);
     if (b != null) body.max_budget = b;
+    if (period) body.budget_duration = period;
     const r = optionalNumber(rpm);
     if (r != null) body.rpm_limit = r;
     const t = optionalNumber(tpm);
@@ -379,7 +383,7 @@ function CreateKeyDialog() {
                   onChange={(e) => setModels(e.target.value)}
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <Field>
                   <FieldLabel htmlFor="key-budget">Budget $</FieldLabel>
                   <Input
@@ -392,6 +396,7 @@ function CreateKeyDialog() {
                     onChange={(e) => setBudget(e.target.value)}
                   />
                 </Field>
+                <BudgetResetField id="key-reset" value={period} onChange={setPeriod} />
                 <Field>
                   <FieldLabel htmlFor="key-rpm">RPM</FieldLabel>
                   <Input
@@ -450,6 +455,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
   const [name, setName] = useState(apiKey.name);
   const [models, setModels] = useState(apiKey.models.join(", "));
   const [budget, setBudget] = useState(apiKey.max_budget?.toString() ?? "");
+  const [period, setPeriod] = useState(apiKey.budget_duration ?? "");
   const [rpm, setRpm] = useState(apiKey.rpm_limit?.toString() ?? "");
   const [tpm, setTpm] = useState(apiKey.tpm_limit?.toString() ?? "");
   const update = useUpdateKey();
@@ -460,6 +466,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
       setName(apiKey.name);
       setModels(apiKey.models.join(", "));
       setBudget(apiKey.max_budget?.toString() ?? "");
+      setPeriod(apiKey.budget_duration ?? "");
       setRpm(apiKey.rpm_limit?.toString() ?? "");
       setTpm(apiKey.tpm_limit?.toString() ?? "");
       update.reset();
@@ -474,6 +481,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
         name: name.trim(),
         models: splitList(models),
         max_budget: optionalNumber(budget),
+        budget_duration: period,
         rpm_limit: optionalNumber(rpm),
         tpm_limit: optionalNumber(tpm),
       },
@@ -515,7 +523,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
                 onChange={(e) => setModels(e.target.value)}
               />
             </Field>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="edit-key-budget">Budget $</FieldLabel>
                 <Input
@@ -528,6 +536,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
                   onChange={(e) => setBudget(e.target.value)}
                 />
               </Field>
+              <BudgetResetField id="edit-key-reset" value={period} onChange={setPeriod} />
               <Field>
                 <FieldLabel htmlFor="edit-key-rpm">RPM</FieldLabel>
                 <Input

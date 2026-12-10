@@ -18,6 +18,7 @@ import {
 } from "@/api/queries/teams";
 import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
+import { BudgetResetField } from "@/components/budget-reset-field";
 import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -133,7 +134,7 @@ function Teams() {
                     {team.models.length ? `${team.models.length} allowed` : "All models"}
                   </TableCell>
                   <TableCell>
-                    <SpendBudget spend={team.spend} max={team.max_budget} />
+                    <SpendBudget spend={team.spend} max={team.max_budget} resetAt={team.budget_reset_at} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{team.rpm_limit ?? "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{team.tpm_limit ?? "—"}</TableCell>
@@ -174,6 +175,7 @@ function TeamDialog({ team }: { team?: Team }) {
   const [name, setName] = useState(team?.name ?? "");
   const [models, setModels] = useState((team?.models ?? []).join(", "));
   const [budget, setBudget] = useState(team?.max_budget?.toString() ?? "");
+  const [period, setPeriod] = useState(team?.budget_duration ?? "");
   const [rpm, setRpm] = useState(team?.rpm_limit?.toString() ?? "");
   const [tpm, setTpm] = useState(team?.tpm_limit?.toString() ?? "");
   const create = useCreateTeam();
@@ -187,6 +189,7 @@ function TeamDialog({ team }: { team?: Team }) {
       setName(team?.name ?? "");
       setModels((team?.models ?? []).join(", "));
       setBudget(team?.max_budget?.toString() ?? "");
+      setPeriod(team?.budget_duration ?? "");
       setRpm(team?.rpm_limit?.toString() ?? "");
       setTpm(team?.tpm_limit?.toString() ?? "");
       create.reset();
@@ -200,6 +203,7 @@ function TeamDialog({ team }: { team?: Team }) {
       name: name.trim(),
       models: splitList(models),
       max_budget: optionalNumber(budget),
+      budget_duration: period,
       rpm_limit: optionalNumber(rpm),
       tpm_limit: optionalNumber(tpm),
     };
@@ -245,7 +249,7 @@ function TeamDialog({ team }: { team?: Team }) {
                 onChange={(e) => setModels(e.target.value)}
               />
             </Field>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="team-budget">Max budget $</FieldLabel>
                 <Input
@@ -258,6 +262,7 @@ function TeamDialog({ team }: { team?: Team }) {
                   onChange={(e) => setBudget(e.target.value)}
                 />
               </Field>
+              <BudgetResetField id="team-reset" value={period} onChange={setPeriod} />
               <Field>
                 <FieldLabel htmlFor="team-rpm">RPM</FieldLabel>
                 <Input

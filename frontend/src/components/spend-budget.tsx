@@ -1,8 +1,16 @@
 import { cn } from "@/lib/utils";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 
-/** Spend, and a bar against the budget when one is set. Native markup, no extra deps. */
-export function SpendBudget({ spend, max }: { spend: number; max?: number | null }) {
+/** Spend, a bar against the budget when one is set, and when spend next resets. */
+export function SpendBudget({
+  spend,
+  max,
+  resetAt,
+}: {
+  spend: number;
+  max?: number | null;
+  resetAt?: string | null;
+}) {
   const pct = max != null && max > 0 ? Math.min(100, (spend / max) * 100) : null;
   return (
     <div className="min-w-28 space-y-1">
@@ -26,6 +34,9 @@ export function SpendBudget({ spend, max }: { spend: number; max?: number | null
             style={{ width: `${pct}%` }}
           />
         </div>
+      )}
+      {resetAt && (
+        <div className="text-xs text-muted-foreground">Resets {formatDate(resetAt)}</div>
       )}
     </div>
   );

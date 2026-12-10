@@ -13,10 +13,12 @@ use ullm_core::{
 use crate::{
     audit,
     auth::{self, Principal},
+    budget,
     models::{AddMember, NewTeam, Team, TeamMember, UpdateTeam},
 };
 
-const TEAM_COLS: &str = "t.id, t.name, t.models, t.max_budget, t.spend, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at";
+const TEAM_COLS: &str = "t.id, t.name, t.models, t.max_budget, t.spend, t.budget_duration, \
+                         t.budget_reset_at, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at";
 
 /// Proxy admins, or the team's own team_admins
 async fn require_team_manager(db: &PgPool, p: &Principal, team_id: i64) -> AppResult<()> {
@@ -59,9 +61,11 @@ pub async fn create_team(
     if name.is_empty() {
         return Err(AppError::BadRequest("A team needs a name".into()));
     }
+    let duration = budget::parse(body.budget_duration.as_deref())?;
     let sql = format!(
-        "INSERT INTO teams AS t (name, models, max_budget, rpm_limit, tpm_limit)
-         VALUES ($1, $2, $3, $4, $5) RETURNING {TEAM_COLS}"
+        "INSERT INTO teams AS t (name, models, max_budget, rpm_limit, tpm_limit, budget_duration, budget_reset_at)
+         VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), now() + NULLIF($6, '')::interval)
+         RETURNING {TEAM_COLS}"
     );
     let team = sqlx::query_as::<_, Team>(&sql)
         .bind(name)
@@ -69,6 +73,7 @@ pub async fn create_team(
         .bind(body.max_budget)
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
+        .bind(duration)
         .fetch_one(&db)
         .await?;
     audit::record(
@@ -92,13 +97,16 @@ pub async fn update_team(
     Json(body): Json<UpdateTeam>,
 ) -> AppResult<Json<Team>> {
     p.require(Permission::TeamsWrite)?;
-    let details =
-        json!({ "models": body.models, "max_budget": body.max_budget, "blocked": body.blocked });
+    let duration = budget::parse(body.budget_duration.as_deref())?;
+    let details = json!({ "models": body.models, "max_budget": body.max_budget,
+                          "budget_duration": duration, "blocked": body.blocked });
     let sql = format!(
         "UPDATE teams AS t SET name = COALESCE($2, name), models = COALESCE($3, models),
              max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
-             tpm_limit = COALESCE($6, tpm_limit), blocked = COALESCE($7, blocked)
-         WHERE id = $1 RETURNING {TEAM_COLS}"
+             tpm_limit = COALESCE($6, tpm_limit), blocked = COALESCE($7, blocked),
+             {}
+         WHERE id = $1 RETURNING {TEAM_COLS}",
+        budget::set_sql(8)
     );
     let team = sqlx::query_as::<_, Team>(&sql)
         .bind(id)
@@ -108,6 +116,7 @@ pub async fn update_team(
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
         .bind(body.blocked)
+        .bind(duration)
         .fetch_optional(&db)
         .await?
         .ok_or(AppError::NotFound)?;
