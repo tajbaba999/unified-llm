@@ -19,11 +19,13 @@ services:
       interval: 5s
       retries: 10
 
-  # Shared rate-limit counters and login lockouts. Short-lived keys only, so no persistence.
+  # Shared rate-limit counters, login lockouts and the response cache. Every key has a TTL,
+  # so no persistence; when full, the least recently used keys go first.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -41,6 +43,8 @@ services:
       COOKIE_SECURE: "true"
       # The bundled container, unless /unified-llm/REDIS_URL points elsewhere (e.g. ElastiCache)
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      # Response cache TTL in seconds; 0 = off. Set /unified-llm/LLM_CACHE_TTL_SECS to turn it on.
+      LLM_CACHE_TTL_SECS: ${LLM_CACHE_TTL_SECS:-0}
       RUST_LOG: info
     depends_on:
       db:

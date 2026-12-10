@@ -10,11 +10,12 @@ use std::{
 use axum::{
     Json,
     body::Body,
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
+use redis::aio::ConnectionManager;
 use reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -22,6 +23,7 @@ use ullm_core::{crypto::SecretBox, llm::ProviderKind};
 
 use crate::{
     auth::KeyContext,
+    cache::{self, Cache, Control},
     error::LlmError,
     events,
     limits::RateLimiter,
@@ -44,6 +46,7 @@ pub struct Gateway {
     /// Seconds to bench a deployment after it exhausts its retries
     cooldown_secs: i64,
     timeout: Duration,
+    cache: Cache,
 }
 
 /// Everything needed to record a finished request, owned so it can move into a stream that
@@ -165,6 +168,7 @@ impl Gateway {
         secrets: Arc<SecretBox>,
         limiter: Arc<RateLimiter>,
         metrics: Arc<Metrics>,
+        redis: Option<ConnectionManager>,
     ) -> Self {
         let env_u64 = |k: &str, default: u64| {
             std::env::var(k)
@@ -188,11 +192,93 @@ impl Gateway {
             max_retries: env_u64("LLM_MAX_RETRIES", 2) as u32,
             cooldown_secs: env_u64("LLM_COOLDOWN_SECS", 30) as i64,
             timeout,
+            cache: Cache::new(redis, env_u64("LLM_CACHE_TTL_SECS", 0)),
         }
     }
 
-    /// Tries the requested model, retrying temporary failures, then each of its fallbacks.
+    /// Chat completions, from the response cache when it's on and holds this exact request.
     pub async fn chat(&self, mut req: Value, key: &KeyContext) -> Result<Response, LlmError> {
+        match self.cache.control(&mut req) {
+            Some(ctl) => {
+                self.cached("chat", req, key, ctl, |req| self.chat_uncached(req, key))
+                    .await
+            }
+            None => self.chat_uncached(req, key).await,
+        }
+    }
+
+    /// Embeddings, from the response cache when it's on and holds this exact request.
+    pub async fn embeddings(&self, mut req: Value, key: &KeyContext) -> Result<Response, LlmError> {
+        match self.cache.control(&mut req) {
+            Some(ctl) => {
+                self.cached("embeddings", req, key, ctl, |req| {
+                    self.embeddings_uncached(req, key)
+                })
+                .await
+            }
+            None => self.embeddings_uncached(req, key).await,
+        }
+    }
+
+    /// Serves a stored response, or calls `call` and stores what it returns.
+    async fn cached<F, Fut>(
+        &self,
+        endpoint: &str,
+        req: Value,
+        key: &KeyContext,
+        ctl: Control,
+        call: F,
+    ) -> Result<Response, LlmError>
+    where
+        F: FnOnce(Value) -> Fut,
+        Fut: Future<Output = Result<Response, LlmError>>,
+    {
+        let started = Instant::now();
+        let model = req["model"].as_str().unwrap_or_default().to_string();
+        // A hit skips the model checks in `call`, so a key may only read models it can use
+        if !key.allows_model(&model) {
+            return call(req).await;
+        }
+        let cache_key = cache::key(endpoint, &req);
+        if ctl.read
+            && let Some(body) = self.cache.get(&cache_key).await
+        {
+            // No provider call: no cost, and no tokens against TPM
+            Recorder::new(self, key).record(
+                &model,
+                &model,
+                "cache",
+                "success",
+                200,
+                0,
+                0,
+                None,
+                None,
+                elapsed_ms(started),
+                false,
+            );
+            return Ok(cache::hit(body));
+        }
+
+        let resp = call(req).await?;
+        if resp.status() != StatusCode::OK {
+            return Ok(resp);
+        }
+        let (mut parts, body) = resp.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX)
+            .await
+            .map_err(LlmError::internal)?;
+        if ctl.write {
+            self.cache.put(cache_key, body.clone(), ctl.ttl_secs);
+        }
+        parts
+            .headers
+            .insert(cache::HEADER, HeaderValue::from_static("miss"));
+        Ok(Response::from_parts(parts, Body::from(body)))
+    }
+
+    /// Tries the requested model, retrying temporary failures, then each of its fallbacks.
+    async fn chat_uncached(&self, mut req: Value, key: &KeyContext) -> Result<Response, LlmError> {
         let started = Instant::now();
         let rec = Recorder::new(self, key);
         let model = req["model"]
@@ -307,7 +393,11 @@ impl Gateway {
     /// but never streamed, and cost is input tokens only (embeddings have no completion).
     // ponytail: the loop mirrors `chat`'s; unify them only if a third endpoint needs it — async
     // closures that borrow the deployment don't factor cleanly enough to be worth it for two.
-    pub async fn embeddings(&self, req: Value, key: &KeyContext) -> Result<Response, LlmError> {
+    async fn embeddings_uncached(
+        &self,
+        req: Value,
+        key: &KeyContext,
+    ) -> Result<Response, LlmError> {
         let started = Instant::now();
         let rec = Recorder::new(self, key);
         let model = req["model"]
@@ -565,5 +655,81 @@ fn respond(
                 .body(body)
                 .expect("static headers are valid")
         }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn header(r: &Response) -> &str {
+        r.headers()[cache::HEADER].to_str().unwrap()
+    }
+
+    async fn body(r: Response) -> Bytes {
+        axum::body::to_bytes(r.into_body(), usize::MAX)
+            .await
+            .unwrap()
+    }
+
+    /// The real `cached` path against Redis, with a fake provider that counts its calls.
+    /// Runs only when `REDIS_URL` is set (e.g. `REDIS_URL=redis://localhost:6379 cargo test`).
+    #[tokio::test]
+    async fn identical_request_is_served_from_cache() {
+        let Some(redis) = crate::limits::redis_from_env().await else {
+            return;
+        };
+        // Never connects: this test's spend/event writes just log errors
+        let db = PgPool::connect_lazy("postgres://localhost:1/none").unwrap();
+        let secrets = Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap());
+        let mut gw = Gateway::new(db, secrets, Arc::default(), Arc::new(Metrics::new()), None);
+        gw.cache = Cache::new(Some(redis), 60);
+        let key = KeyContext::master();
+
+        let calls = AtomicUsize::new(0);
+        let provider = |_req: Value| async {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Json(json!({ "id": format!("answer-{n}"), "model": "m" })).into_response())
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let req = json!({ "model": "m", "messages": [{ "role": "user", "content": format!("hi {nanos}") }] });
+        let send = |mut req: Value| {
+            let ctl = gw.cache.control(&mut req).expect("cache is on");
+            gw.cached("chat", req, &key, ctl, provider)
+        };
+
+        let first = send(req.clone()).await.unwrap();
+        assert_eq!(header(&first), "miss");
+        let first = body(first).await;
+
+        // The store is fire-and-forget: wait for it in Redis itself (another request that
+        // missed would call the provider again and overwrite the entry)
+        let cache_key = cache::key("chat", &req);
+        for _ in 0..50 {
+            if gw.cache.get(&cache_key).await.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second = send(req.clone()).await.unwrap();
+        assert_eq!(header(&second), "hit");
+        assert_eq!(body(second).await, first, "same body as the first answer");
+        let calls_before = calls.load(Ordering::SeqCst);
+
+        // Field order, `stream: false` and `user` don't change the key
+        let reordered =
+            json!({ "user": "u-1", "stream": false, "messages": req["messages"], "model": "m" });
+        assert_eq!(header(&send(reordered).await.unwrap()), "hit");
+
+        // `no-cache` skips the lookup and calls the provider
+        let mut fresh = req.clone();
+        fresh["cache"] = json!({ "no-cache": true });
+        assert_eq!(header(&send(fresh).await.unwrap()), "miss");
+        assert_eq!(calls.load(Ordering::SeqCst), calls_before + 1);
     }
 }

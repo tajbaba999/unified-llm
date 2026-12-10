@@ -20,7 +20,7 @@ pub struct KeyContext {
 }
 
 impl KeyContext {
-    fn master() -> Self {
+    pub(crate) fn master() -> Self {
         Self {
             key_id: None,
             user_id: None,
