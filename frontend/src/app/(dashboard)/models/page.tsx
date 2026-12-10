@@ -5,6 +5,13 @@ import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/api/client";
 import {
+  useCreateDeployment,
+  useDeleteDeployment,
+  useDeployments,
+  useUpdateDeployment,
+  type Deployment,
+} from "@/api/queries/deployments";
+import {
   useCreateModel,
   useDeleteModel,
   useModels,
@@ -46,6 +53,15 @@ import {
 import { formatMoney, optionalNumber, splitList } from "@/lib/format";
 import { Can, useCan } from "@/lib/permissions";
 
+type ProviderOption = { id: number; name: string };
+
+function useProviderName(providers: ProviderOption[]) {
+  return useMemo(() => {
+    const map = new Map(providers.map((p) => [p.id, p.name]));
+    return (id: number) => map.get(id) ?? `Provider #${id}`;
+  }, [providers]);
+}
+
 export default function ModelsPage() {
   if (!useCan("settings:read")) return <NoAccess />;
   return <Models />;
@@ -56,11 +72,6 @@ function Models() {
   const { data: models, isPending, isError, refetch } = useModels();
   const { data: providers } = useProviders();
   const update = useUpdateModel();
-
-  const providerName = useMemo(() => {
-    const map = new Map((providers ?? []).map((p) => [p.id, p.name]));
-    return (id: number) => map.get(id) ?? `Provider #${id}`;
-  }, [providers]);
 
   function toggle(model: LlmModel) {
     update.mutate(
@@ -80,7 +91,7 @@ function Models() {
           <p className="text-sm text-muted-foreground">
             The catalog callers pick from. <span className="font-mono text-xs">name</span> is what
             goes in a request&apos;s <span className="font-mono text-xs">model</span> and in
-            allow-lists.
+            allow-lists. Each model is served by one or more deployments.
           </p>
         </div>
         <Can permission="settings:write">
@@ -107,8 +118,7 @@ function Models() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Provider</TableHead>
-              <TableHead>Upstream</TableHead>
+              <TableHead>Deployments</TableHead>
               <TableHead>Fallbacks</TableHead>
               <TableHead className="text-right">In $/Mtok</TableHead>
               <TableHead className="text-right">Out $/Mtok</TableHead>
@@ -120,8 +130,13 @@ function Models() {
             {models.map((model) => (
               <TableRow key={model.id}>
                 <TableCell className="font-mono text-xs font-medium">{model.name}</TableCell>
-                <TableCell>{providerName(model.provider_id)}</TableCell>
-                <TableCell className="font-mono text-xs">{model.upstream_model}</TableCell>
+                <TableCell>
+                  <DeploymentsDialog
+                    model={model}
+                    providers={providers ?? []}
+                    canWrite={canWrite}
+                  />
+                </TableCell>
                 <TableCell className="text-muted-foreground">
                   {model.fallbacks.length ? model.fallbacks.join(", ") : "—"}
                 </TableCell>
@@ -159,16 +174,12 @@ function Models() {
   );
 }
 
-type ProviderOption = { id: number; name: string };
-
 function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?: LlmModel }) {
   const editing = !!model;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(model?.name ?? "");
-  const [providerId, setProviderId] = useState<number | null>(
-    model?.provider_id ?? providers[0]?.id ?? null,
-  );
-  const [upstream, setUpstream] = useState(model?.upstream_model ?? "");
+  const [providerId, setProviderId] = useState<number | null>(providers[0]?.id ?? null);
+  const [upstream, setUpstream] = useState("");
   const [fallbacks, setFallbacks] = useState((model?.fallbacks ?? []).join(", "));
   const [inCost, setInCost] = useState(model?.input_cost_per_mtok?.toString() ?? "");
   const [outCost, setOutCost] = useState(model?.output_cost_per_mtok?.toString() ?? "");
@@ -183,8 +194,8 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
     setOpen(next);
     if (!next) {
       setName(model?.name ?? "");
-      setProviderId(model?.provider_id ?? providers[0]?.id ?? null);
-      setUpstream(model?.upstream_model ?? "");
+      setProviderId(providers[0]?.id ?? null);
+      setUpstream("");
       setFallbacks((model?.fallbacks ?? []).join(", "));
       setInCost(model?.input_cost_per_mtok?.toString() ?? "");
       setOutCost(model?.output_cost_per_mtok?.toString() ?? "");
@@ -195,10 +206,7 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (providerId == null) return;
-    const common = {
-      provider_id: providerId,
-      upstream_model: upstream.trim(),
+    const prices = {
       fallbacks: splitList(fallbacks),
       input_cost_per_mtok: optionalNumber(inCost),
       output_cost_per_mtok: optionalNumber(outCost),
@@ -208,9 +216,18 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
       onOpenChange(false);
     };
     if (editing) {
-      update.mutate({ id: model.id, ...common }, { onSuccess: done });
+      update.mutate({ id: model.id, ...prices }, { onSuccess: done });
     } else {
-      create.mutate({ name: name.trim(), ...common }, { onSuccess: done });
+      if (providerId == null) return;
+      create.mutate(
+        {
+          name: name.trim(),
+          provider_id: providerId,
+          upstream_model: upstream.trim(),
+          ...prices,
+        },
+        { onSuccess: done },
+      );
     }
   }
 
@@ -228,8 +245,8 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
               <DialogTitle>{editing ? "Edit model" : "Add model"}</DialogTitle>
               <DialogDescription>
                 {editing
-                  ? "A model's name can't change once callers use it."
-                  : "Give it a name callers will use, e.g. openai/gpt-4o-mini."}
+                  ? "Change prices and fallbacks. Providers live under Deployments."
+                  : "Give it a name callers will use, e.g. openai/gpt-4o-mini, and its first provider."}
               </DialogDescription>
             </DialogHeader>
             <Field>
@@ -244,36 +261,40 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
                 required
               />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="model-provider">Provider</FieldLabel>
-              <Select
-                items={providerItems}
-                value={providerId ?? undefined}
-                onValueChange={(id) => id != null && setProviderId(id as number)}
-              >
-                <SelectTrigger id="model-provider">
-                  <SelectValue placeholder="Pick a provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  {providerItems.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="model-upstream">Upstream model</FieldLabel>
-              <Input
-                id="model-upstream"
-                className="font-mono"
-                placeholder="gpt-4o-mini"
-                value={upstream}
-                onChange={(e) => setUpstream(e.target.value)}
-                required
-              />
-            </Field>
+            {!editing && (
+              <>
+                <Field>
+                  <FieldLabel htmlFor="model-provider">Provider</FieldLabel>
+                  <Select
+                    items={providerItems}
+                    value={providerId ?? undefined}
+                    onValueChange={(id) => id != null && setProviderId(id as number)}
+                  >
+                    <SelectTrigger id="model-provider">
+                      <SelectValue placeholder="Pick a provider" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {providerItems.map((p) => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="model-upstream">Upstream model</FieldLabel>
+                  <Input
+                    id="model-upstream"
+                    className="font-mono"
+                    placeholder="gpt-4o-mini"
+                    value={upstream}
+                    onChange={(e) => setUpstream(e.target.value)}
+                    required
+                  />
+                </Field>
+              </>
+            )}
             <Field>
               <FieldLabel htmlFor="model-fallbacks">Fallbacks</FieldLabel>
               <Input
@@ -325,6 +346,247 @@ function ModelDialog({ providers, model }: { providers: ProviderOption[]; model?
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function DeploymentsDialog({
+  model,
+  providers,
+  canWrite,
+}: {
+  model: LlmModel;
+  providers: ProviderOption[];
+  canWrite: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Deployment | "new" | null>(null);
+  const { data: deployments, isPending, isError, refetch } = useDeployments(model.id, open);
+  const providerName = useProviderName(providers);
+  const del = useDeleteDeployment(model.id);
+  const update = useUpdateDeployment(model.id);
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) setEditing(null);
+  }
+
+  function toggle(dep: Deployment) {
+    update.mutate(
+      { dep_id: dep.id, enabled: !dep.enabled },
+      { onError: (error) => toast.error(errorMessage(error)) },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>Deployments</DialogTrigger>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="font-mono text-base">{model.name}</DialogTitle>
+          <DialogDescription>
+            Backends serving this model. Traffic is split by weight; a failing one is benched
+            briefly, then retried.
+          </DialogDescription>
+        </DialogHeader>
+
+        {isPending ? (
+          <Skeleton className="h-24 w-full" />
+        ) : isError ? (
+          <p className="text-destructive">
+            Failed to load.{" "}
+            <Button variant="link" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Provider</TableHead>
+                <TableHead>Upstream</TableHead>
+                <TableHead className="text-right">Weight</TableHead>
+                <TableHead>Status</TableHead>
+                {canWrite && <TableHead className="w-0" />}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {deployments.map((dep) => {
+                const coolingDown = dep.cooldown_until != null && new Date(dep.cooldown_until) > new Date();
+                return (
+                  <TableRow key={dep.id}>
+                    <TableCell>{providerName(dep.provider_id)}</TableCell>
+                    <TableCell className="font-mono text-xs">{dep.upstream_model}</TableCell>
+                    <TableCell className="text-right tabular-nums">{dep.weight}</TableCell>
+                    <TableCell>
+                      {!dep.enabled ? (
+                        <Badge variant="outline">Disabled</Badge>
+                      ) : coolingDown ? (
+                        <Badge variant="outline">Cooling down</Badge>
+                      ) : (
+                        <Badge variant="secondary">Active</Badge>
+                      )}
+                    </TableCell>
+                    {canWrite && (
+                      <TableCell className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" disabled={update.isPending} onClick={() => toggle(dep)}>
+                          {dep.enabled ? "Disable" : "Enable"}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(dep)}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive"
+                          disabled={del.isPending || deployments.length <= 1}
+                          title={deployments.length <= 1 ? "A model needs at least one deployment" : undefined}
+                          onClick={() =>
+                            del.mutate(dep.id, {
+                              onSuccess: () => toast.success("Deployment removed"),
+                              onError: (error) => toast.error(errorMessage(error)),
+                            })
+                          }
+                        >
+                          Delete
+                        </Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+              {deployments.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={canWrite ? 5 : 4} className="text-muted-foreground">
+                    No deployments — this model can&apos;t serve requests until you add one.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        )}
+
+        {canWrite &&
+          (editing ? (
+            <DeploymentForm
+              modelId={model.id}
+              providers={providers}
+              deployment={editing === "new" ? undefined : editing}
+              onDone={() => setEditing(null)}
+            />
+          ) : (
+            <Button variant="outline" size="sm" className="self-start" onClick={() => setEditing("new")}>
+              <Plus />
+              Add deployment
+            </Button>
+          ))}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeploymentForm({
+  modelId,
+  providers,
+  deployment,
+  onDone,
+}: {
+  modelId: number;
+  providers: ProviderOption[];
+  deployment?: Deployment;
+  onDone: () => void;
+}) {
+  const editing = !!deployment;
+  const [providerId, setProviderId] = useState<number | null>(
+    deployment?.provider_id ?? providers[0]?.id ?? null,
+  );
+  const [upstream, setUpstream] = useState(deployment?.upstream_model ?? "");
+  const [weight, setWeight] = useState((deployment?.weight ?? 1).toString());
+  const create = useCreateDeployment(modelId);
+  const update = useUpdateDeployment(modelId);
+  const pending = create.isPending || update.isPending;
+  const error = create.error ?? update.error;
+  const providerItems = providers.map((p) => ({ value: p.id, label: p.name }));
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (providerId == null) return;
+    const body = {
+      provider_id: providerId,
+      upstream_model: upstream.trim(),
+      weight: Math.max(0, Number(weight) || 0),
+    };
+    const done = () => {
+      toast.success(editing ? "Deployment saved" : "Deployment added");
+      onDone();
+    };
+    if (editing) {
+      update.mutate({ dep_id: deployment.id, ...body }, { onSuccess: done });
+    } else {
+      create.mutate(body, { onSuccess: done });
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="rounded-md border p-4">
+      <FieldGroup>
+        <div className="grid grid-cols-[1fr_1fr_6rem] gap-3">
+          <Field>
+            <FieldLabel htmlFor="dep-provider">Provider</FieldLabel>
+            <Select
+              items={providerItems}
+              value={providerId ?? undefined}
+              onValueChange={(id) => id != null && setProviderId(id as number)}
+            >
+              <SelectTrigger id="dep-provider">
+                <SelectValue placeholder="Provider" />
+              </SelectTrigger>
+              <SelectContent>
+                {providerItems.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="dep-upstream">Upstream</FieldLabel>
+            <Input
+              id="dep-upstream"
+              className="font-mono"
+              placeholder="gpt-4o-mini"
+              value={upstream}
+              onChange={(e) => setUpstream(e.target.value)}
+              required
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="dep-weight">Weight</FieldLabel>
+            <Input
+              id="dep-weight"
+              type="number"
+              min="0"
+              step="1"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+            />
+          </Field>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {errorMessage(error)}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={pending}>
+            {pending ? "Saving…" : editing ? "Save" : "Add"}
+          </Button>
+        </div>
+      </FieldGroup>
+    </form>
   );
 }
 

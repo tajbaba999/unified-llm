@@ -225,15 +225,12 @@ pub struct UpdateProvider {
 // ---------- model catalog ----------
 
 /// A model callers can use. `name` is what goes in a request's `model` and in allowlists.
+/// The providers that serve it are its deployments (see `Deployment`).
 #[derive(sqlx::FromRow, Serialize, ToSchema)]
 pub struct LlmModel {
     pub id: i64,
     #[schema(example = "openai/gpt-4o-mini")]
     pub name: String,
-    pub provider_id: i64,
-    /// The provider's own name for it
-    #[schema(example = "gpt-4o-mini")]
-    pub upstream_model: String,
     /// Other model names to try, in order, when this one fails
     pub fallbacks: Vec<String>,
     /// USD per 1M input tokens
@@ -244,6 +241,7 @@ pub struct LlmModel {
     pub created_at: DateTime<Utc>,
 }
 
+/// Creates the model and its first deployment (one provider) in one step.
 #[derive(Deserialize, ToSchema)]
 pub struct NewLlmModel {
     pub name: String,
@@ -256,13 +254,46 @@ pub struct NewLlmModel {
     pub enabled: Option<bool>,
 }
 
-/// Fields to change; omitted fields stay as they are
+/// Fields to change; omitted fields stay as they are. Provider/upstream are per-deployment now.
 #[derive(Deserialize, ToSchema)]
 pub struct UpdateLlmModel {
-    pub provider_id: Option<i64>,
-    pub upstream_model: Option<String>,
     pub fallbacks: Option<Vec<String>>,
     pub input_cost_per_mtok: Option<f64>,
     pub output_cost_per_mtok: Option<f64>,
+    pub enabled: Option<bool>,
+}
+
+/// One backend serving a model: a provider + its own name for the model, with a traffic weight.
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct Deployment {
+    pub id: i64,
+    pub model_id: i64,
+    pub provider_id: i64,
+    #[schema(example = "gpt-4o-mini")]
+    pub upstream_model: String,
+    /// Relative share of traffic in the weighted-random pick
+    pub weight: i32,
+    pub enabled: bool,
+    /// Benched until this time after a failure; null = available
+    pub cooldown_until: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewDeployment {
+    pub provider_id: i64,
+    pub upstream_model: String,
+    /// Defaults to 1
+    pub weight: Option<i32>,
+    /// Defaults to true
+    pub enabled: Option<bool>,
+}
+
+/// Fields to change; omitted fields stay as they are
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateDeployment {
+    pub provider_id: Option<i64>,
+    pub upstream_model: Option<String>,
+    pub weight: Option<i32>,
     pub enabled: Option<bool>,
 }

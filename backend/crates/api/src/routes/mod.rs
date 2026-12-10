@@ -37,6 +37,8 @@ use crate::{auth::session, state::AppState};
         providers::delete_provider,
         llm_models::list_models, llm_models::create_model, llm_models::update_model,
         llm_models::delete_model,
+        llm_models::list_deployments, llm_models::create_deployment,
+        llm_models::update_deployment, llm_models::delete_deployment,
         usage::analytics,
     ),
     modifiers(&SecuritySchemes),
@@ -52,6 +54,22 @@ use crate::{auth::session, state::AppState};
     )
 )]
 struct ApiDoc;
+
+#[cfg(test)]
+mod openapi_dump {
+    use utoipa::OpenApi;
+
+    /// Writes the merged OpenAPI doc to `$OPENAPI_OUT` for frontend schema codegen, with no
+    /// running server or database. A no-op unless the env var is set.
+    #[test]
+    fn dump() {
+        let Ok(path) = std::env::var("OPENAPI_OUT") else {
+            return;
+        };
+        let doc = super::ApiDoc::openapi().merge_from(ullm_gateway::ApiDoc::openapi());
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    }
+}
 
 struct SecuritySchemes;
 
@@ -112,6 +130,14 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route(
             "/models/{id}",
             patch(llm_models::update_model).delete(llm_models::delete_model),
+        )
+        .route(
+            "/models/{id}/deployments",
+            get(llm_models::list_deployments).post(llm_models::create_deployment),
+        )
+        .route(
+            "/models/{id}/deployments/{dep_id}",
+            patch(llm_models::update_deployment).delete(llm_models::delete_deployment),
         )
         .route("/usage/analytics", get(usage::analytics));
 
