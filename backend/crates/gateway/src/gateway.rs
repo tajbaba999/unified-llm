@@ -41,6 +41,8 @@ pub struct Gateway {
     limiter: Arc<RateLimiter>,
     metrics: Arc<Metrics>,
     max_retries: u32,
+    /// Seconds to bench a deployment after it exhausts its retries
+    cooldown_secs: i64,
     timeout: Duration,
 }
 
@@ -184,6 +186,7 @@ impl Gateway {
             limiter,
             metrics,
             max_retries: env_u64("LLM_MAX_RETRIES", 2) as u32,
+            cooldown_secs: env_u64("LLM_COOLDOWN_SECS", 30) as i64,
             timeout,
         }
     }
@@ -228,7 +231,7 @@ impl Gateway {
                 tracing::warn!("skipping fallback {name}: not allowed for this key");
                 continue;
             }
-            let Some(d) = registry::find(&self.db, &self.secrets, &name).await? else {
+            let Some(resolved) = registry::find(&self.db, &self.secrets, &name).await? else {
                 if is_first {
                     rec.fail(
                         &name,
@@ -243,40 +246,50 @@ impl Gateway {
                 continue;
             };
             if is_first {
-                queue.extend(d.fallbacks.iter().cloned());
+                queue.extend(resolved.fallbacks.iter().cloned());
             }
 
-            for attempt in 0..=self.max_retries {
-                match providers::chat(&self.http, &d, &req, stream, self.timeout).await {
-                    Ok(upstream) => {
-                        return Ok(respond(&rec, &d, upstream, started, client_wants_usage));
-                    }
-                    Err(Failure {
-                        retryable: true,
-                        error,
-                        retry_after,
-                    }) => {
-                        last_err = Some(error);
-                        if attempt < self.max_retries {
-                            let backoff = Duration::from_millis(500 * 2u64.pow(attempt));
-                            let wait = retry_after.unwrap_or(backoff).min(MAX_BACKOFF);
-                            tracing::warn!(
-                                "{name} failed (attempt {}), retrying in {wait:?}",
-                                attempt + 1
-                            );
-                            tokio::time::sleep(wait).await;
+            // Load-balance across this model's deployments; a deployment that exhausts its
+            // retries is benched (cooldown) and we move on to the next one.
+            for d in registry::order(&resolved.deployments) {
+                for attempt in 0..=self.max_retries {
+                    match providers::chat(&self.http, d, &req, stream, self.timeout).await {
+                        Ok(upstream) => {
+                            return Ok(respond(&rec, d, upstream, started, client_wants_usage));
                         }
-                    }
-                    // The request itself is wrong: retrying or falling back won't help
-                    Err(Failure { error, .. }) => {
-                        rec.fail(
-                            &model,
-                            &d.model,
-                            &d.provider,
-                            error.status,
-                            elapsed_ms(started),
-                        );
-                        return Err(error);
+                        Err(Failure {
+                            retryable: true,
+                            error,
+                            retry_after,
+                        }) => {
+                            last_err = Some(error);
+                            if attempt < self.max_retries {
+                                let backoff = Duration::from_millis(500 * 2u64.pow(attempt));
+                                let wait = retry_after.unwrap_or(backoff).min(MAX_BACKOFF);
+                                tracing::warn!(
+                                    "{name} failed (attempt {}), retrying in {wait:?}",
+                                    attempt + 1
+                                );
+                                tokio::time::sleep(wait).await;
+                            } else {
+                                registry::cooldown(
+                                    self.db.clone(),
+                                    d.deployment_id,
+                                    self.cooldown_secs,
+                                );
+                            }
+                        }
+                        // The request itself is wrong: retrying or falling back won't help
+                        Err(Failure { error, .. }) => {
+                            rec.fail(
+                                &model,
+                                &d.model,
+                                &d.provider,
+                                error.status,
+                                elapsed_ms(started),
+                            );
+                            return Err(error);
+                        }
                     }
                 }
             }
@@ -324,7 +337,7 @@ impl Gateway {
                 tracing::warn!("skipping fallback {name}: not allowed for this key");
                 continue;
             }
-            let Some(d) = registry::find(&self.db, &self.secrets, &name).await? else {
+            let Some(resolved) = registry::find(&self.db, &self.secrets, &name).await? else {
                 if is_first {
                     rec.fail(
                         &name,
@@ -339,54 +352,62 @@ impl Gateway {
                 continue;
             };
             if is_first {
-                queue.extend(d.fallbacks.iter().cloned());
+                queue.extend(resolved.fallbacks.iter().cloned());
             }
 
-            for attempt in 0..=self.max_retries {
-                match providers::embeddings(&self.http, &d, &req, self.timeout).await {
-                    Ok(mut body) => {
-                        body["model"] = json!(d.model);
-                        let prompt = body["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
-                        rec.record(
-                            &d.model,
-                            &d.model,
-                            &d.provider,
-                            "success",
-                            200,
-                            prompt,
-                            0,
-                            d.input_cost_per_mtok,
-                            d.output_cost_per_mtok,
-                            elapsed_ms(started),
-                            false,
-                        );
-                        return Ok(Json(body).into_response());
-                    }
-                    Err(Failure {
-                        retryable: true,
-                        error,
-                        retry_after,
-                    }) => {
-                        last_err = Some(error);
-                        if attempt < self.max_retries {
-                            let backoff = Duration::from_millis(500 * 2u64.pow(attempt));
-                            let wait = retry_after.unwrap_or(backoff).min(MAX_BACKOFF);
-                            tracing::warn!(
-                                "{name} failed (attempt {}), retrying in {wait:?}",
-                                attempt + 1
+            for d in registry::order(&resolved.deployments) {
+                for attempt in 0..=self.max_retries {
+                    match providers::embeddings(&self.http, d, &req, self.timeout).await {
+                        Ok(mut body) => {
+                            body["model"] = json!(d.model);
+                            let prompt = body["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+                            rec.record(
+                                &d.model,
+                                &d.model,
+                                &d.provider,
+                                "success",
+                                200,
+                                prompt,
+                                0,
+                                d.input_cost_per_mtok,
+                                d.output_cost_per_mtok,
+                                elapsed_ms(started),
+                                false,
                             );
-                            tokio::time::sleep(wait).await;
+                            return Ok(Json(body).into_response());
                         }
-                    }
-                    Err(Failure { error, .. }) => {
-                        rec.fail(
-                            &model,
-                            &d.model,
-                            &d.provider,
-                            error.status,
-                            elapsed_ms(started),
-                        );
-                        return Err(error);
+                        Err(Failure {
+                            retryable: true,
+                            error,
+                            retry_after,
+                        }) => {
+                            last_err = Some(error);
+                            if attempt < self.max_retries {
+                                let backoff = Duration::from_millis(500 * 2u64.pow(attempt));
+                                let wait = retry_after.unwrap_or(backoff).min(MAX_BACKOFF);
+                                tracing::warn!(
+                                    "{name} failed (attempt {}), retrying in {wait:?}",
+                                    attempt + 1
+                                );
+                                tokio::time::sleep(wait).await;
+                            } else {
+                                registry::cooldown(
+                                    self.db.clone(),
+                                    d.deployment_id,
+                                    self.cooldown_secs,
+                                );
+                            }
+                        }
+                        Err(Failure { error, .. }) => {
+                            rec.fail(
+                                &model,
+                                &d.model,
+                                &d.provider,
+                                error.status,
+                                elapsed_ms(started),
+                            );
+                            return Err(error);
+                        }
                     }
                 }
             }

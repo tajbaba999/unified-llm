@@ -155,6 +155,7 @@ mod tests {
 
     fn deployment(kind: ProviderKind) -> Deployment {
         Deployment {
+            deployment_id: 1,
             model: "m".into(),
             provider: "p".into(),
             kind,
@@ -162,7 +163,7 @@ mod tests {
             base_url: "http://127.0.0.1:1".into(),
             api_key: None,
             upstream_model: "m".into(),
-            fallbacks: vec![],
+            weight: 1,
             input_cost_per_mtok: None,
             output_cost_per_mtok: None,
         }

@@ -186,7 +186,7 @@ export interface paths {
         /** List the model catalog */
         get: operations["list_catalog_models"];
         put?: never;
-        /** Add a model */
+        /** Add a model (with its first deployment) */
         post: operations["create_model"];
         delete?: never;
         options?: never;
@@ -204,12 +204,48 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a model */
+        /** Delete a model (and its deployments) */
         delete: operations["delete_model"];
         options?: never;
         head?: never;
-        /** Change a model's provider, upstream name, fallbacks, prices or enabled state */
+        /** Change a model's fallbacks, prices or enabled state (provider/upstream are per-deployment) */
         patch: operations["update_model"];
+        trace?: never;
+    };
+    "/api/v1/models/{id}/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a model's deployments */
+        get: operations["list_deployments"];
+        put?: never;
+        /** Add a deployment to a model */
+        post: operations["create_deployment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/{id}/deployments/{dep_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a deployment from a model */
+        delete: operations["delete_deployment"];
+        options?: never;
+        head?: never;
+        /** Change a deployment's provider, upstream name, weight or enabled state */
+        patch: operations["update_deployment"];
         trace?: never;
     };
     "/api/v1/providers": {
@@ -394,6 +430,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Embeddings (OpenAI-compatible)
+         * @description OpenAI's `/embeddings` request format. Failures are retried, then the model's fallbacks
+         *     are tried. Not streamed. Anthropic-backed models return 400 (no embeddings API).
+         */
+        post: operations["embeddings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/models": {
         parameters: {
             query?: never;
@@ -475,13 +532,40 @@ export interface components {
             /** Format: int64 */
             tokens: number;
         };
+        /** @description One backend serving a model: a provider + its own name for the model, with a traffic weight. */
+        Deployment: {
+            /**
+             * Format: date-time
+             * @description Benched until this time after a failure; null = available
+             */
+            cooldown_until?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            model_id: number;
+            /** Format: int64 */
+            provider_id: number;
+            /** @example gpt-4o-mini */
+            upstream_model: string;
+            /**
+             * Format: int32
+             * @description Relative share of traffic in the weighted-random pick
+             */
+            weight: number;
+        };
         Health: {
             /** @example up */
             database: string;
             /** @example ok */
             status: string;
         };
-        /** @description A model callers can use. `name` is what goes in a request's `model` and in allowlists. */
+        /**
+         * @description A model callers can use. `name` is what goes in a request's `model` and in allowlists.
+         *     The providers that serve it are its deployments (see `Deployment`).
+         */
         LlmModel: {
             /** Format: date-time */
             created_at: string;
@@ -502,13 +586,6 @@ export interface components {
              * @description USD per 1M output tokens
              */
             output_cost_per_mtok?: number | null;
-            /** Format: int64 */
-            provider_id: number;
-            /**
-             * @description The provider's own name for it
-             * @example gpt-4o-mini
-             */
-            upstream_model: string;
         };
         LoginRequest: {
             /** @example admin@example.com */
@@ -584,6 +661,19 @@ export interface components {
              */
             user_id?: number | null;
         };
+        NewDeployment: {
+            /** @description Defaults to true */
+            enabled?: boolean | null;
+            /** Format: int64 */
+            provider_id: number;
+            upstream_model: string;
+            /**
+             * Format: int32
+             * @description Defaults to 1
+             */
+            weight?: number | null;
+        };
+        /** @description Creates the model and its first deployment (one provider) in one step. */
         NewLlmModel: {
             /** @description Defaults to true */
             enabled?: boolean | null;
@@ -705,6 +795,15 @@ export interface components {
             tpm_limit?: number | null;
         };
         /** @description Fields to change; omitted fields stay as they are */
+        UpdateDeployment: {
+            enabled?: boolean | null;
+            /** Format: int64 */
+            provider_id?: number | null;
+            upstream_model?: string | null;
+            /** Format: int32 */
+            weight?: number | null;
+        };
+        /** @description Fields to change; omitted fields stay as they are. Provider/upstream are per-deployment now. */
         UpdateLlmModel: {
             enabled?: boolean | null;
             fallbacks?: string[] | null;
@@ -712,9 +811,6 @@ export interface components {
             input_cost_per_mtok?: number | null;
             /** Format: double */
             output_cost_per_mtok?: number | null;
-            /** Format: int64 */
-            provider_id?: number | null;
-            upstream_model?: string | null;
         };
         /** @description Fields to change; omitted fields stay as they are */
         UpdateProvider: {
@@ -1183,6 +1279,141 @@ export interface operations {
             };
         };
     };
+    list_deployments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deployment"][];
+                };
+            };
+            /** @description No such model */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_deployment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeployment"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deployment"];
+                };
+            };
+            /** @description Invalid, or no such provider */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such model */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_deployment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                dep_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_deployment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                dep_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDeployment"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deployment"];
+                };
+            };
+            /** @description Invalid, or no such provider */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_providers: {
         parameters: {
             query?: never;
@@ -1577,6 +1808,78 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing, invalid or expired API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Key blocked, or this key may not use the model */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such model, or it is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Budget used up or rate limit reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The provider returned an error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No provider could answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    embeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description OpenAI embeddings request: `model`, `input`, optional `dimensions`, `encoding_format`, … */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description `list` of embedding objects with token `usage` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request, or the model's provider has no embeddings API */
             400: {
                 headers: {
                     [name: string]: unknown;
