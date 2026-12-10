@@ -79,17 +79,25 @@ jobs:
           if [ "$STATE" != "running" ]; then
             aws ec2 start-instances --instance-ids "$ID" > /dev/null
             aws ec2 wait instance-running --instance-ids "$ID"
-            sleep 60   # gives the SSM agent time to come online
           fi
 
       - name: Run deploy.sh on the server (via SSM, no SSH)
         run: |
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "$ID" \
-            --document-name AWS-RunShellScript \
-            --comment "deploy $SHA" \
-            --parameters commands="[\"cd /opt/unified-llm && git fetch --quiet origin && git checkout --quiet -f $SHA && AWS_REGION=${{ vars.AWS_REGION }} bash deploy/deploy.sh $SHA\"]" \
-            --query Command.CommandId --output text)
+          # Retry SendCommand until the SSM agent registers (a cold boot can outlast EC2 "running")
+          COMMAND_ID=
+          for _ in $(seq 1 60); do
+            if COMMAND_ID=$(aws ssm send-command \
+              --instance-ids "$ID" \
+              --document-name AWS-RunShellScript \
+              --comment "deploy $SHA" \
+              --parameters commands="[\"cd /opt/unified-llm && git fetch --quiet origin && git checkout --quiet -f $SHA && AWS_REGION=${{ vars.AWS_REGION }} bash deploy/deploy.sh $SHA\"]" \
+              --query Command.CommandId --output text 2>/dev/null); then
+              break
+            fi
+            echo "Instance not SSM-ready yet; retrying in 5s..."
+            sleep 5
+          done
+          test -n "$COMMAND_ID" || { echo "SSM never accepted the command for $ID (agent didn't come online)"; exit 1; }
           echo "SSM command: $COMMAND_ID"
 
           STATUS=Pending
