@@ -1,9 +1,7 @@
-use axum::{Json, extract::State};
-use chrono::{DateTime, Utc};
+use axum::Json;
 use serde::Serialize;
 use utoipa::ToSchema;
-
-use crate::{GatewayState, auth::KeyContext, error::LlmError};
+use crate::auth::KeyContext;
 
 /// OpenAI-compatible model list
 #[derive(Serialize, ToSchema)]
@@ -13,25 +11,22 @@ pub struct ModelList {
     pub data: Vec<Model>,
 }
 
+/// One model (none yet: the list fills in once model providers are configured)
 #[derive(Serialize, ToSchema)]
 pub struct Model {
-    #[schema(example = "openai/gpt-4o-mini")]
     pub id: String,
-    #[schema(example = "model")]
     pub object: &'static str,
     pub created: i64,
-    /// The provider's name
     pub owned_by: String,
 }
 
 /// List models (OpenAI-compatible)
 ///
-/// The enabled models that this key may use.
+/// Empty until model providers are configured.
 #[utoipa::path(
     get,
     path = "/v1/models",
     tag = "openai",
-    security(("api_key" = [])),
     responses(
         (status = 200, description = "Models this key may use", body = ModelList),
         (status = 401, description = "Missing, invalid or expired API key"),
@@ -39,28 +34,11 @@ pub struct Model {
         (status = 429, description = "Budget used up or rate limit reached"),
     )
 )]
-pub async fn list_models(
-    State(state): State<GatewayState>,
-    key: KeyContext,
-) -> Result<Json<ModelList>, LlmError> {
-    let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT m.name, p.name, m.created_at FROM models m JOIN providers p ON p.id = m.provider_id
-         WHERE m.enabled AND p.enabled ORDER BY m.name",
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(LlmError::internal)?;
-    Ok(Json(ModelList {
+pub async fn list_models(key: KeyContext) -> Json<ModelList> {
+    // Replace with `state.llm.list_models().await` when the provider gateway lands
+    let all: Vec<Model> = vec![];
+    Json(ModelList {
         object: "list",
-        data: rows
-            .into_iter()
-            .filter(|(id, ..)| key.allows_model(id))
-            .map(|(id, owned_by, created)| Model {
-                id,
-                object: "model",
-                created: created.timestamp(),
-                owned_by,
-            })
-            .collect(),
-    }))
+        data: all.into_iter().filter(|m| key.allows_model(&m.id)).collect(),
+    })
 }
