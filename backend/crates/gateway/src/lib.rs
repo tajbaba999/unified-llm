@@ -4,8 +4,10 @@
 mod auth;
 mod chat;
 mod error;
+mod events;
 mod gateway;
 mod limits;
+mod metrics;
 mod models;
 mod providers;
 mod registry;
@@ -16,11 +18,15 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
+    extract::{DefaultBodyLimit, State},
+    http::header,
+    response::IntoResponse,
     routing::{get, post},
 };
 use sqlx::PgPool;
 use ullm_core::crypto::SecretBox;
+
+use crate::metrics::Metrics;
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{Http, HttpAuthScheme, SecurityScheme},
@@ -35,16 +41,25 @@ pub struct GatewayState {
     /// SHA-256 of `ULLM_MASTER_KEY`, if set
     pub master_key_hash: Option<String>,
     pub(crate) limiter: Arc<limits::RateLimiter>,
+    pub(crate) metrics: Arc<Metrics>,
     pub(crate) llm: Arc<gateway::Gateway>,
 }
 
 impl GatewayState {
     pub fn new(db: PgPool, master_key_hash: Option<String>, secrets: Arc<SecretBox>) -> Self {
+        let limiter = Arc::new(limits::RateLimiter::default());
+        let metrics = Arc::new(Metrics::new());
         Self {
-            llm: Arc::new(gateway::Gateway::new(db.clone(), secrets)),
+            llm: Arc::new(gateway::Gateway::new(
+                db.clone(),
+                secrets,
+                limiter.clone(),
+                metrics.clone(),
+            )),
             db,
             master_key_hash,
-            limiter: Arc::default(),
+            limiter,
+            metrics,
         }
     }
 }
@@ -55,7 +70,18 @@ pub fn router(state: GatewayState) -> Router {
         .route("/v1/models", get(models::list_models))
         .route("/v1/chat/completions", post(chat::chat_completions))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        // Prometheus scrape endpoint (unauthenticated, low-sensitivity aggregates — firewall it
+        // off from the public internet if that matters to you).
+        .route("/metrics", get(prometheus_metrics))
         .with_state(state)
+}
+
+/// `GET /metrics` in Prometheus text format.
+async fn prometheus_metrics(State(state): State<GatewayState>) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, metrics::CONTENT_TYPE)],
+        state.metrics.render(),
+    )
 }
 
 #[derive(OpenApi)]

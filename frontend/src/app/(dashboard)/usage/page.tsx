@@ -5,6 +5,7 @@ import { useTeams } from "@/api/queries/teams";
 import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
 import { SpendBudget } from "@/components/spend-budget";
+import { UsageAnalytics } from "@/components/usage-charts";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -68,6 +69,7 @@ function AllUsage() {
   return (
     <div className="space-y-6">
       <Header />
+      <UsageAnalytics />
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat label="Total user spend" value={formatMoney(userSpend)} />
         <Stat label="Total team spend" value={formatMoney(teamSpend)} />
@@ -149,6 +151,7 @@ function OwnUsage() {
   return (
     <div className="space-y-6">
       <Header />
+      <UsageAnalytics />
       <div className="grid gap-4 sm:grid-cols-2">
         <Stat label="Your total spend" value={formatMoney(total)} />
         <Stat label="Your keys" value={String((keys ?? []).length)} />

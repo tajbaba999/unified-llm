@@ -70,6 +70,7 @@ struct KeyRow {
     key_max_budget: Option<f64>,
     key_spend: f64,
     rpm_limit: Option<i32>,
+    tpm_limit: Option<i32>,
     role: Option<Role>,
     user_active: Option<bool>,
     user_max_budget: Option<f64>,
@@ -79,14 +80,16 @@ struct KeyRow {
     team_max_budget: Option<f64>,
     team_spend: Option<f64>,
     team_rpm_limit: Option<i32>,
+    team_tpm_limit: Option<i32>,
 }
 
 const KEY_QUERY: &str = "
     SELECT k.id, k.user_id, k.team_id, k.models, k.expires_at, k.blocked,
-           k.max_budget AS key_max_budget, k.spend AS key_spend, k.rpm_limit,
+           k.max_budget AS key_max_budget, k.spend AS key_spend, k.rpm_limit, k.tpm_limit,
            u.role, u.is_active AS user_active, u.max_budget AS user_max_budget, u.spend AS user_spend,
            t.models AS team_models, t.blocked AS team_blocked,
-           t.max_budget AS team_max_budget, t.spend AS team_spend, t.rpm_limit AS team_rpm_limit
+           t.max_budget AS team_max_budget, t.spend AS team_spend,
+           t.rpm_limit AS team_rpm_limit, t.tpm_limit AS team_tpm_limit
     FROM api_keys k
     LEFT JOIN users u ON u.id = k.user_id
     LEFT JOIN teams t ON t.id = k.team_id
@@ -177,11 +180,13 @@ impl FromRequestParts<GatewayState> for KeyContext {
 
         state
             .limiter
-            .hit(&format!("key:{}", row.id), row.rpm_limit)?;
+            .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)?;
         if let Some(team_id) = row.team_id {
-            state
-                .limiter
-                .hit(&format!("team:{team_id}"), row.team_rpm_limit)?;
+            state.limiter.check(
+                &format!("team:{team_id}"),
+                row.team_rpm_limit,
+                row.team_tpm_limit,
+            )?;
         }
         touch(state.db.clone(), row.id);
         Ok(row.into_context())
