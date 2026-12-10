@@ -197,6 +197,12 @@ impl StreamConverter {
         }
     }
 
+    /// Prompt and completion tokens seen so far (final totals once the stream ends),
+    /// for spend tracking even when the client didn't ask for usage in the output.
+    pub fn usage_tokens(&self) -> (u64, u64) {
+        (self.prompt_tokens, self.completion_tokens)
+    }
+
     pub fn convert(&mut self, data: &str) -> Vec<Value> {
         let Ok(ev) = serde_json::from_str::<Value>(data) else {
             tracing::warn!("skipping an Anthropic stream event that isn't JSON");

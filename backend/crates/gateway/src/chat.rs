@@ -35,5 +35,5 @@ pub async fn chat_completions(
     if !req.is_object() {
         return Err(LlmError::invalid_request("The body must be a JSON object"));
     }
-    state.llm.chat(req, |m| key.allows_model(m)).await
+    state.llm.chat(req, &key).await
 }

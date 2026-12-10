@@ -318,6 +318,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage analytics from `request_events`: totals, a daily series, and a per-model breakdown.
+         *     With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+         */
+        get: operations["analytics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -403,6 +423,11 @@ export interface components {
             /** Format: int32 */
             user_id: number;
         };
+        Analytics: {
+            by_model: components["schemas"]["ModelUsage"][];
+            daily: components["schemas"]["DailyPoint"][];
+            totals: components["schemas"]["Totals"];
+        };
         ApiKey: {
             blocked: boolean;
             /** Format: date-time */
@@ -439,6 +464,16 @@ export interface components {
             api_key: components["schemas"]["ApiKey"];
             /** @description The full key. Returned only here, once: the server keeps just its hash. */
             key: string;
+        };
+        DailyPoint: {
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            day: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            tokens: number;
         };
         Health: {
             /** @example up */
@@ -508,6 +543,15 @@ export interface components {
             data: components["schemas"]["Model"][];
             /** @example list */
             object: string;
+        };
+        ModelUsage: {
+            /** Format: double */
+            cost_usd: number;
+            model: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            tokens: number;
         };
         MyTeam: {
             /** Format: int64 */
@@ -638,6 +682,18 @@ export interface components {
          * @enum {string}
          */
         TeamRole: "team_admin" | "member";
+        Totals: {
+            /** Format: int64 */
+            completion_tokens: number;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            prompt_tokens: number;
+            /** Format: int64 */
+            requests: number;
+        };
         UpdateApiKey: {
             /** Format: double */
             max_budget?: number | null;
@@ -1375,6 +1431,35 @@ export interface operations {
         responses: {
             /** @description Removed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    analytics: {
+        parameters: {
+            query?: {
+                /** @description How many days back to include (1–365, default 7) */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analytics"];
+                };
+            };
+            /** @description Needs `usage:read:own` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

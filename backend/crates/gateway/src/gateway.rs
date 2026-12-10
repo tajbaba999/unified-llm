@@ -1,11 +1,16 @@
-//! Sends a chat request to the model's provider, with retries and the model's fallbacks.
+//! Sends a chat request to the model's provider, with retries and the model's fallbacks,
+//! then records what it cost (spend, tokens-per-minute, Prometheus, and a `request_events` row).
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json,
     body::Body,
-    http::header,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
@@ -16,10 +21,14 @@ use sqlx::PgPool;
 use ullm_core::{crypto::SecretBox, llm::ProviderKind};
 
 use crate::{
+    auth::KeyContext,
     error::LlmError,
+    events,
+    limits::RateLimiter,
+    metrics::Metrics,
     providers::{self, Failure, Upstream, anthropic},
     registry::{self, Deployment},
-    sse,
+    spend, sse,
 };
 
 /// Longest wait between retries, whatever `Retry-After` asks for
@@ -29,12 +38,126 @@ pub struct Gateway {
     http: Client,
     db: PgPool,
     secrets: Arc<SecretBox>,
+    limiter: Arc<RateLimiter>,
+    metrics: Arc<Metrics>,
     max_retries: u32,
     timeout: Duration,
 }
 
+/// Everything needed to record a finished request, owned so it can move into a stream that
+/// outlives the request handler. Cheap to clone (a pool handle and two `Arc`s).
+#[derive(Clone)]
+struct Recorder {
+    db: PgPool,
+    limiter: Arc<RateLimiter>,
+    metrics: Arc<Metrics>,
+    key_id: Option<i64>,
+    user_id: Option<i32>,
+    team_id: Option<i64>,
+}
+
+impl Recorder {
+    fn new(gw: &Gateway, key: &KeyContext) -> Self {
+        Self {
+            db: gw.db.clone(),
+            limiter: gw.limiter.clone(),
+            metrics: gw.metrics.clone(),
+            key_id: key.key_id,
+            user_id: key.user_id,
+            team_id: key.team_id,
+        }
+    }
+
+    /// `metric_model` is the catalog name (bounded) for Prometheus labels; `event_model` is the
+    /// raw request value (unbounded) stored only in the DB row. They differ for unknown models.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &self,
+        event_model: &str,
+        metric_model: &str,
+        provider: &str,
+        status: &str,
+        status_code: i32,
+        prompt: u64,
+        completion: u64,
+        in_cost: Option<f64>,
+        out_cost: Option<f64>,
+        latency_ms: u64,
+        streaming: bool,
+    ) {
+        let cost = spend::cost(in_cost, out_cost, prompt, completion);
+        spend::record_ids(self.db.clone(), self.key_id, self.user_id, self.team_id, cost);
+
+        let total = prompt + completion;
+        if let Some(id) = self.key_id {
+            self.limiter.add_tokens(&format!("key:{id}"), total);
+        }
+        if let Some(id) = self.team_id {
+            self.limiter.add_tokens(&format!("team:{id}"), total);
+        }
+
+        self.metrics.observe(
+            metric_model,
+            provider,
+            status,
+            prompt,
+            completion,
+            cost,
+            latency_ms as f64 / 1000.0,
+        );
+        events::record(
+            self.db.clone(),
+            events::Event {
+                key_id: self.key_id,
+                user_id: self.user_id,
+                team_id: self.team_id,
+                model: event_model,
+                provider,
+                status,
+                status_code,
+                prompt_tokens: prompt,
+                completion_tokens: completion,
+                cost_usd: cost,
+                latency_ms,
+                streaming,
+            },
+        );
+    }
+
+    /// A failed request (no tokens, no cost). `metric_model` is "unknown" when the requested
+    /// model isn't in the catalog, so arbitrary input can't blow up Prometheus cardinality.
+    fn fail(
+        &self,
+        event_model: &str,
+        metric_model: &str,
+        provider: &str,
+        status: StatusCode,
+        latency_ms: u64,
+    ) {
+        let code = status.as_u16();
+        self.record(
+            event_model,
+            metric_model,
+            provider,
+            &format!("error_{code}"),
+            code as i32,
+            0,
+            0,
+            None,
+            None,
+            latency_ms,
+            false,
+        );
+    }
+}
+
 impl Gateway {
-    pub fn new(db: PgPool, secrets: Arc<SecretBox>) -> Self {
+    pub fn new(
+        db: PgPool,
+        secrets: Arc<SecretBox>,
+        limiter: Arc<RateLimiter>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         let env_u64 = |k: &str, default: u64| {
             std::env::var(k)
                 .ok()
@@ -52,18 +175,17 @@ impl Gateway {
             http,
             db,
             secrets,
+            limiter,
+            metrics,
             max_retries: env_u64("LLM_MAX_RETRIES", 2) as u32,
             timeout,
         }
     }
 
     /// Tries the requested model, retrying temporary failures, then each of its fallbacks.
-    /// `allowed` is the caller's model allowlist: fallbacks the key may not use are skipped.
-    pub async fn chat(
-        &self,
-        req: Value,
-        allowed: impl Fn(&str) -> bool,
-    ) -> Result<Response, LlmError> {
+    pub async fn chat(&self, mut req: Value, key: &KeyContext) -> Result<Response, LlmError> {
+        let started = Instant::now();
+        let rec = Recorder::new(self, key);
         let model = req["model"]
             .as_str()
             .ok_or_else(|| LlmError::invalid_request("`model` is required"))?
@@ -72,14 +194,21 @@ impl Gateway {
             return Err(LlmError::invalid_request("`messages` must be an array"));
         }
         let stream = req["stream"].as_bool().unwrap_or(false);
+        // Whether the caller wants a usage chunk in the streamed output (vs. us needing it only
+        // for cost tracking). We force usage on upstream for OpenAI and hide it again if unwanted.
+        let client_wants_usage = req["stream_options"]["include_usage"].as_bool().unwrap_or(false);
+        if stream {
+            req["stream_options"] = json!({ "include_usage": true });
+        }
 
-        let mut queue = VecDeque::from([model]);
+        let mut queue = VecDeque::from([model.clone()]);
         let mut first = true;
         let mut last_err = None;
         while let Some(name) = queue.pop_front() {
             let is_first = std::mem::replace(&mut first, false);
-            if !allowed(&name) {
+            if !key.allows_model(&name) {
                 if is_first {
+                    rec.fail(&name, "unknown", "-", StatusCode::FORBIDDEN, elapsed_ms(started));
                     return Err(LlmError::model_not_allowed(&name));
                 }
                 tracing::warn!("skipping fallback {name}: not allowed for this key");
@@ -87,6 +216,7 @@ impl Gateway {
             }
             let Some(d) = registry::find(&self.db, &self.secrets, &name).await? else {
                 if is_first {
+                    rec.fail(&name, "unknown", "-", StatusCode::NOT_FOUND, elapsed_ms(started));
                     return Err(LlmError::model_not_found(&name));
                 }
                 tracing::warn!("skipping fallback {name}: not configured or disabled");
@@ -98,7 +228,9 @@ impl Gateway {
 
             for attempt in 0..=self.max_retries {
                 match providers::chat(&self.http, &d, &req, stream, self.timeout).await {
-                    Ok(upstream) => return Ok(respond(&d, upstream, &req)),
+                    Ok(upstream) => {
+                        return Ok(respond(&rec, &d, upstream, started, client_wants_usage));
+                    }
                     Err(Failure {
                         retryable: true,
                         error,
@@ -116,39 +248,119 @@ impl Gateway {
                         }
                     }
                     // The request itself is wrong: retrying or falling back won't help
-                    Err(Failure { error, .. }) => return Err(error),
+                    Err(Failure { error, .. }) => {
+                        rec.fail(&model, &d.model, &d.provider, error.status, elapsed_ms(started));
+                        return Err(error);
+                    }
                 }
             }
             if let Some(next) = queue.front() {
                 tracing::warn!("{name} unavailable, falling back to {next}");
             }
         }
-        Err(last_err.unwrap_or_else(|| LlmError::unavailable("No provider could serve this model")))
+        let err =
+            last_err.unwrap_or_else(|| LlmError::unavailable("No provider could serve this model"));
+        rec.fail(&model, &model, "-", err.status, elapsed_ms(started));
+        Err(err)
     }
 }
 
-/// Builds the caller's response. `d.model` is the model that actually answered,
-/// which differs from the requested one after a fallback.
-fn respond(d: &Deployment, upstream: Upstream, req: &Value) -> Response {
+fn elapsed_ms(since: Instant) -> u64 {
+    since.elapsed().as_millis() as u64
+}
+
+/// Builds the caller's response and records the request's cost. `d.model` is the model that
+/// actually answered, which differs from the requested one after a fallback.
+fn respond(
+    rec: &Recorder,
+    d: &Deployment,
+    upstream: Upstream,
+    started: Instant,
+    client_wants_usage: bool,
+) -> Response {
     match upstream {
         Upstream::Json(mut body) => {
             body["model"] = json!(d.model);
+            let u = &body["usage"];
+            let prompt = u["prompt_tokens"].as_u64().unwrap_or(0);
+            let completion = u["completion_tokens"].as_u64().unwrap_or(0);
+            rec.record(
+                &d.model,
+                &d.model,
+                &d.provider,
+                "success",
+                200,
+                prompt,
+                completion,
+                d.input_cost_per_mtok,
+                d.output_cost_per_mtok,
+                elapsed_ms(started),
+                false,
+            );
             Json(body).into_response()
         }
         Upstream::Stream(resp) => {
             let bytes = Box::pin(resp.bytes_stream());
+            let rec = rec.clone();
+            let model = d.model.clone();
+            let provider = d.provider.clone();
+            let in_cost = d.input_cost_per_mtok;
+            let out_cost = d.output_cost_per_mtok;
+
             let body = match d.kind {
-                // Already OpenAI-format SSE: pass it straight through
-                ProviderKind::OpenAiCompatible => Body::from_stream(bytes),
+                ProviderKind::OpenAiCompatible => {
+                    // Usage arrives in a final chunk (we forced stream_options.include_usage on).
+                    // Capture it for cost, and hide that chunk unless the caller asked for it.
+                    let usage = Arc::new(Mutex::new((0u64, 0u64)));
+                    let cap = usage.clone();
+                    let out = sse::events(bytes)
+                        .filter_map(move |ev| {
+                            let cap = cap.clone();
+                            async move {
+                                let data = match ev {
+                                    Ok(d) => d,
+                                    Err(e) => return Some(Err(e)),
+                                };
+                                if data.trim() == "[DONE]" {
+                                    return Some(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
+                                }
+                                if let Ok(v) = serde_json::from_str::<Value>(data.trim())
+                                    && !v["usage"].is_null()
+                                {
+                                    let p = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+                                    let c = v["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+                                    *cap.lock().unwrap_or_else(|e| e.into_inner()) = (p, c);
+                                    let has_choices =
+                                        v["choices"].as_array().is_some_and(|a| !a.is_empty());
+                                    if !has_choices && !client_wants_usage {
+                                        return None; // usage-only chunk the caller didn't request
+                                    }
+                                }
+                                Some(Ok(Bytes::from(format!("data: {data}\n\n"))))
+                            }
+                        })
+                        .chain(stream::once(async move {
+                            let (p, c) = *usage.lock().unwrap_or_else(|e| e.into_inner());
+                            rec.record(
+                                &model, &model, &provider, "success", 200, p, c, in_cost, out_cost,
+                                elapsed_ms(started), true,
+                            );
+                            Ok::<Bytes, reqwest::Error>(Bytes::new())
+                        }));
+                    Body::from_stream(out)
+                }
                 ProviderKind::Anthropic => {
-                    let include_usage = req["stream_options"]["include_usage"]
-                        .as_bool()
-                        .unwrap_or(false);
-                    let mut conv = anthropic::StreamConverter::new(&d.model, include_usage);
+                    let conv = Arc::new(Mutex::new(anthropic::StreamConverter::new(
+                        &model,
+                        client_wants_usage,
+                    )));
+                    let conv_end = conv.clone();
                     let chunks = sse::events(bytes)
                         .flat_map(move |ev| {
                             let out: Vec<Result<Bytes, reqwest::Error>> = match ev {
                                 Ok(ev) => conv
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
                                     .convert(&ev)
                                     .into_iter()
                                     .map(|c| Ok(Bytes::from(format!("data: {c}\n\n"))))
@@ -157,7 +369,13 @@ fn respond(d: &Deployment, upstream: Upstream, req: &Value) -> Response {
                             };
                             stream::iter(out)
                         })
-                        .chain(stream::once(async {
+                        .chain(stream::once(async move {
+                            let (p, c) =
+                                conv_end.lock().unwrap_or_else(|e| e.into_inner()).usage_tokens();
+                            rec.record(
+                                &model, &model, &provider, "success", 200, p, c, in_cost, out_cost,
+                                elapsed_ms(started), true,
+                            );
                             Ok::<_, reqwest::Error>(Bytes::from_static(b"data: [DONE]\n\n"))
                         }));
                     Body::from_stream(chunks)
