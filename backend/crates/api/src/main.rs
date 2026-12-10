@@ -7,6 +7,7 @@ mod state;
 
 use std::sync::Arc;
 
+use auth::LoginLimiter;
 use state::AppState;
 use ullm_core::{crypto::SecretBox, db, tokens};
 use ullm_gateway::GatewayState;
@@ -24,13 +25,21 @@ async fn main() {
     auth::session::spawn_cleanup(pool.clone());
     budget::spawn_resets(pool.clone());
 
-    let gateway = GatewayState::new(pool.clone(), master_key_hash.clone(), secrets.clone());
+    // shares rate limits and login lockouts across instances
+    let redis = ullm_gateway::redis_from_env().await;
+
+    let gateway = GatewayState::new(
+        pool.clone(),
+        master_key_hash.clone(),
+        secrets.clone(),
+        redis.clone(),
+    );
     let state = AppState {
         db: pool,
         // Browsers ignore Secure cookies over plain http, so http-only setups turn it off
         cookie_secure: std::env::var("COOKIE_SECURE").as_deref() != Ok("false"),
         master_key_hash,
-        login_limiter: Default::default(),
+        login_limiter: Arc::new(LoginLimiter::new(redis)),
         secrets,
     };
     let app = routes::router(state, gateway);
