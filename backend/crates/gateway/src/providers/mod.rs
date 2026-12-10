@@ -100,3 +100,82 @@ pub async fn chat(
         ProviderKind::OpenAiCompatible => body,
     }))
 }
+
+/// One embeddings call. Always OpenAI's `/embeddings` format (never streamed). Anthropic has
+/// no embeddings API, so a model pointed at it is a configuration error, not a retryable one.
+pub async fn embeddings(
+    http: &Client,
+    d: &Deployment,
+    req: &Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
+    let builder = match d.kind {
+        ProviderKind::OpenAiCompatible => openai::embeddings_request(
+            http,
+            &d.base_url,
+            d.api_key.as_deref(),
+            &d.upstream_model,
+            req,
+        ),
+        ProviderKind::Anthropic => {
+            return Err(Failure::fatal(LlmError::invalid_request(format!(
+                "Model `{}` is served by Anthropic, which has no embeddings API",
+                d.model
+            ))));
+        }
+    };
+
+    let resp = builder
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(Failure::network)?;
+    let status = resp.status();
+    if !status.is_success() {
+        let retry_after = resp
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.parse().ok())
+            .map(Duration::from_secs);
+        let body = resp.text().await.unwrap_or_default();
+        tracing::warn!(provider = %d.provider, %status, "provider error: {body}");
+        return Err(Failure {
+            error: LlmError::from_upstream(status.as_u16(), &body),
+            retryable: status == 408 || status == 429 || status.is_server_error(),
+            retry_after,
+        });
+    }
+    resp.json().await.map_err(Failure::network)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::Deployment;
+
+    fn deployment(kind: ProviderKind) -> Deployment {
+        Deployment {
+            model: "m".into(),
+            provider: "p".into(),
+            kind,
+            // Unreachable on purpose: the Anthropic branch must return before any network call.
+            base_url: "http://127.0.0.1:1".into(),
+            api_key: None,
+            upstream_model: "m".into(),
+            fallbacks: vec![],
+            input_cost_per_mtok: None,
+            output_cost_per_mtok: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn embeddings_reject_anthropic_without_calling_out() {
+        let d = deployment(ProviderKind::Anthropic);
+        let req = serde_json::json!({ "model": "m", "input": "hi" });
+        let failure = embeddings(&Client::new(), &d, &req, Duration::from_secs(1))
+            .await
+            .expect_err("Anthropic has no embeddings API");
+        assert_eq!(failure.error.status, reqwest::StatusCode::BAD_REQUEST);
+        assert!(!failure.retryable, "a config error must not be retried");
+    }
+}

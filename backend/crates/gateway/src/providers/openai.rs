@@ -22,3 +22,19 @@ pub fn chat_request(
         None => builder,
     }
 }
+
+pub fn embeddings_request(
+    http: &Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    model: &str,
+    req: &Value,
+) -> RequestBuilder {
+    let mut body = req.clone();
+    body["model"] = json!(model);
+    let builder = http.post(format!("{base_url}/embeddings")).json(&body);
+    match api_key {
+        Some(k) => builder.bearer_auth(k),
+        None => builder,
+    }
+}

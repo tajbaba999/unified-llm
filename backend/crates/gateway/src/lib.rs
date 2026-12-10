@@ -3,6 +3,7 @@
 
 mod auth;
 mod chat;
+mod embeddings;
 mod error;
 mod events;
 mod gateway;
@@ -69,6 +70,7 @@ pub fn router(state: GatewayState) -> Router {
     Router::new()
         .route("/v1/models", get(models::list_models))
         .route("/v1/chat/completions", post(chat::chat_completions))
+        .route("/v1/embeddings", post(embeddings::embeddings))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // Prometheus scrape endpoint (unauthenticated, low-sensitivity aggregates — firewall it
         // off from the public internet if that matters to you).
@@ -86,7 +88,7 @@ async fn prometheus_metrics(State(state): State<GatewayState>) -> impl IntoRespo
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(models::list_models, chat::chat_completions),
+    paths(models::list_models, chat::chat_completions, embeddings::embeddings),
     modifiers(&ApiKeyScheme),
     tags((name = "openai", description = "OpenAI-compatible API, authenticated with an API key")),
 )]

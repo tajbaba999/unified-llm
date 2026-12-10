@@ -289,6 +289,116 @@ impl Gateway {
         rec.fail(&model, &model, "-", err.status, elapsed_ms(started));
         Err(err)
     }
+
+    /// Embeddings (OpenAI `/embeddings` format). Same resolve → retry → fallback flow as `chat`
+    /// but never streamed, and cost is input tokens only (embeddings have no completion).
+    // ponytail: the loop mirrors `chat`'s; unify them only if a third endpoint needs it — async
+    // closures that borrow the deployment don't factor cleanly enough to be worth it for two.
+    pub async fn embeddings(&self, req: Value, key: &KeyContext) -> Result<Response, LlmError> {
+        let started = Instant::now();
+        let rec = Recorder::new(self, key);
+        let model = req["model"]
+            .as_str()
+            .ok_or_else(|| LlmError::invalid_request("`model` is required"))?
+            .to_string();
+        if req["input"].is_null() {
+            return Err(LlmError::invalid_request("`input` is required"));
+        }
+
+        let mut queue = VecDeque::from([model.clone()]);
+        let mut first = true;
+        let mut last_err = None;
+        while let Some(name) = queue.pop_front() {
+            let is_first = std::mem::replace(&mut first, false);
+            if !key.allows_model(&name) {
+                if is_first {
+                    rec.fail(
+                        &name,
+                        "unknown",
+                        "-",
+                        StatusCode::FORBIDDEN,
+                        elapsed_ms(started),
+                    );
+                    return Err(LlmError::model_not_allowed(&name));
+                }
+                tracing::warn!("skipping fallback {name}: not allowed for this key");
+                continue;
+            }
+            let Some(d) = registry::find(&self.db, &self.secrets, &name).await? else {
+                if is_first {
+                    rec.fail(
+                        &name,
+                        "unknown",
+                        "-",
+                        StatusCode::NOT_FOUND,
+                        elapsed_ms(started),
+                    );
+                    return Err(LlmError::model_not_found(&name));
+                }
+                tracing::warn!("skipping fallback {name}: not configured or disabled");
+                continue;
+            };
+            if is_first {
+                queue.extend(d.fallbacks.iter().cloned());
+            }
+
+            for attempt in 0..=self.max_retries {
+                match providers::embeddings(&self.http, &d, &req, self.timeout).await {
+                    Ok(mut body) => {
+                        body["model"] = json!(d.model);
+                        let prompt = body["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+                        rec.record(
+                            &d.model,
+                            &d.model,
+                            &d.provider,
+                            "success",
+                            200,
+                            prompt,
+                            0,
+                            d.input_cost_per_mtok,
+                            d.output_cost_per_mtok,
+                            elapsed_ms(started),
+                            false,
+                        );
+                        return Ok(Json(body).into_response());
+                    }
+                    Err(Failure {
+                        retryable: true,
+                        error,
+                        retry_after,
+                    }) => {
+                        last_err = Some(error);
+                        if attempt < self.max_retries {
+                            let backoff = Duration::from_millis(500 * 2u64.pow(attempt));
+                            let wait = retry_after.unwrap_or(backoff).min(MAX_BACKOFF);
+                            tracing::warn!(
+                                "{name} failed (attempt {}), retrying in {wait:?}",
+                                attempt + 1
+                            );
+                            tokio::time::sleep(wait).await;
+                        }
+                    }
+                    Err(Failure { error, .. }) => {
+                        rec.fail(
+                            &model,
+                            &d.model,
+                            &d.provider,
+                            error.status,
+                            elapsed_ms(started),
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+            if let Some(next) = queue.front() {
+                tracing::warn!("{name} unavailable, falling back to {next}");
+            }
+        }
+        let err =
+            last_err.unwrap_or_else(|| LlmError::unavailable("No provider could serve this model"));
+        rec.fail(&model, &model, "-", err.status, elapsed_ms(started));
+        Err(err)
+    }
 }
 
 fn elapsed_ms(since: Instant) -> u64 {
