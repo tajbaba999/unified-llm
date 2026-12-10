@@ -86,7 +86,13 @@ impl Recorder {
         streaming: bool,
     ) {
         let cost = spend::cost(in_cost, out_cost, prompt, completion);
-        spend::record_ids(self.db.clone(), self.key_id, self.user_id, self.team_id, cost);
+        spend::record_ids(
+            self.db.clone(),
+            self.key_id,
+            self.user_id,
+            self.team_id,
+            cost,
+        );
 
         let total = prompt + completion;
         if let Some(id) = self.key_id {
@@ -196,7 +202,9 @@ impl Gateway {
         let stream = req["stream"].as_bool().unwrap_or(false);
         // Whether the caller wants a usage chunk in the streamed output (vs. us needing it only
         // for cost tracking). We force usage on upstream for OpenAI and hide it again if unwanted.
-        let client_wants_usage = req["stream_options"]["include_usage"].as_bool().unwrap_or(false);
+        let client_wants_usage = req["stream_options"]["include_usage"]
+            .as_bool()
+            .unwrap_or(false);
         if stream {
             req["stream_options"] = json!({ "include_usage": true });
         }
@@ -208,7 +216,13 @@ impl Gateway {
             let is_first = std::mem::replace(&mut first, false);
             if !key.allows_model(&name) {
                 if is_first {
-                    rec.fail(&name, "unknown", "-", StatusCode::FORBIDDEN, elapsed_ms(started));
+                    rec.fail(
+                        &name,
+                        "unknown",
+                        "-",
+                        StatusCode::FORBIDDEN,
+                        elapsed_ms(started),
+                    );
                     return Err(LlmError::model_not_allowed(&name));
                 }
                 tracing::warn!("skipping fallback {name}: not allowed for this key");
@@ -216,7 +230,13 @@ impl Gateway {
             }
             let Some(d) = registry::find(&self.db, &self.secrets, &name).await? else {
                 if is_first {
-                    rec.fail(&name, "unknown", "-", StatusCode::NOT_FOUND, elapsed_ms(started));
+                    rec.fail(
+                        &name,
+                        "unknown",
+                        "-",
+                        StatusCode::NOT_FOUND,
+                        elapsed_ms(started),
+                    );
                     return Err(LlmError::model_not_found(&name));
                 }
                 tracing::warn!("skipping fallback {name}: not configured or disabled");
@@ -249,7 +269,13 @@ impl Gateway {
                     }
                     // The request itself is wrong: retrying or falling back won't help
                     Err(Failure { error, .. }) => {
-                        rec.fail(&model, &d.model, &d.provider, error.status, elapsed_ms(started));
+                        rec.fail(
+                            &model,
+                            &d.model,
+                            &d.provider,
+                            error.status,
+                            elapsed_ms(started),
+                        );
                         return Err(error);
                     }
                 }
@@ -342,8 +368,17 @@ fn respond(
                         .chain(stream::once(async move {
                             let (p, c) = *usage.lock().unwrap_or_else(|e| e.into_inner());
                             rec.record(
-                                &model, &model, &provider, "success", 200, p, c, in_cost, out_cost,
-                                elapsed_ms(started), true,
+                                &model,
+                                &model,
+                                &provider,
+                                "success",
+                                200,
+                                p,
+                                c,
+                                in_cost,
+                                out_cost,
+                                elapsed_ms(started),
+                                true,
                             );
                             Ok::<Bytes, reqwest::Error>(Bytes::new())
                         }));
@@ -370,11 +405,22 @@ fn respond(
                             stream::iter(out)
                         })
                         .chain(stream::once(async move {
-                            let (p, c) =
-                                conv_end.lock().unwrap_or_else(|e| e.into_inner()).usage_tokens();
+                            let (p, c) = conv_end
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .usage_tokens();
                             rec.record(
-                                &model, &model, &provider, "success", 200, p, c, in_cost, out_cost,
-                                elapsed_ms(started), true,
+                                &model,
+                                &model,
+                                &provider,
+                                "success",
+                                200,
+                                p,
+                                c,
+                                in_cost,
+                                out_cost,
+                                elapsed_ms(started),
+                                true,
                             );
                             Ok::<_, reqwest::Error>(Bytes::from_static(b"data: [DONE]\n\n"))
                         }));

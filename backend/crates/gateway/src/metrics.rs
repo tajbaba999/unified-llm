@@ -89,7 +89,9 @@ impl Metrics {
                 .inc_by(completion_tokens);
         }
         if cost_usd > 0.0 {
-            self.cost.with_label_values(&[model, provider]).inc_by(cost_usd);
+            self.cost
+                .with_label_values(&[model, provider])
+                .inc_by(cost_usd);
         }
     }
 
