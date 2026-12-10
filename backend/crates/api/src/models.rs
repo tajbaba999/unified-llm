@@ -52,6 +52,11 @@ pub struct User {
     pub is_active: bool,
     pub max_budget: Option<f64>,
     pub spend: f64,
+    /// How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+    #[schema(example = "30 days")]
+    pub budget_duration: Option<String>,
+    /// When `spend` next resets
+    pub budget_reset_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -64,6 +69,8 @@ pub struct NewUser {
     /// Defaults to `internal_user`
     pub role: Option<Role>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
 }
 
 /// Fields to change; omitted fields stay as they are
@@ -73,6 +80,8 @@ pub struct UpdateUser {
     pub role: Option<Role>,
     pub is_active: Option<bool>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
 }
 
 // ---------- teams ----------
@@ -85,6 +94,11 @@ pub struct Team {
     pub models: Vec<String>,
     pub max_budget: Option<f64>,
     pub spend: f64,
+    /// How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+    #[schema(example = "30 days")]
+    pub budget_duration: Option<String>,
+    /// When `spend` next resets
+    pub budget_reset_at: Option<DateTime<Utc>>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     pub blocked: bool,
@@ -96,6 +110,8 @@ pub struct NewTeam {
     pub name: String,
     pub models: Option<Vec<String>>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
 }
@@ -105,6 +121,8 @@ pub struct UpdateTeam {
     pub name: Option<String>,
     pub models: Option<Vec<String>>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     pub blocked: Option<bool>,
@@ -138,6 +156,11 @@ pub struct ApiKey {
     pub models: Vec<String>,
     pub max_budget: Option<f64>,
     pub spend: f64,
+    /// How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+    #[schema(example = "30 days")]
+    pub budget_duration: Option<String>,
+    /// When `spend` next resets
+    pub budget_reset_at: Option<DateTime<Utc>>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     pub expires_at: Option<DateTime<Utc>>,
@@ -158,6 +181,8 @@ pub struct NewApiKey {
     /// Allowed models; empty = whatever the team allows. Supports `openai/*`
     pub models: Option<Vec<String>>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     /// 1 to 3650; omit for no expiry
@@ -169,6 +194,8 @@ pub struct UpdateApiKey {
     pub name: Option<String>,
     pub models: Option<Vec<String>>,
     pub max_budget: Option<f64>,
+    /// Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never
+    pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
 }

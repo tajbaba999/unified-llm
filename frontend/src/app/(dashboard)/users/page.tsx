@@ -14,6 +14,7 @@ import {
   type User,
 } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
+import { BudgetResetField } from "@/components/budget-reset-field";
 import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -162,7 +163,7 @@ function Users() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <SpendBudget spend={user.spend} max={user.max_budget} />
+                    <SpendBudget spend={user.spend} max={user.max_budget} resetAt={user.budget_reset_at} />
                   </TableCell>
                   <TableCell>
                     <Badge variant={user.is_active ? "secondary" : "outline"}>
@@ -210,6 +211,7 @@ function CreateUserDialog() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyUser);
   const [budget, setBudget] = useState("");
+  const [period, setPeriod] = useState("");
   const create = useCreateUser();
 
   const set = (field: "name" | "email" | "password") => (e: ChangeEvent<HTMLInputElement>) =>
@@ -220,13 +222,18 @@ function CreateUserDialog() {
     if (!next) {
       setForm(emptyUser);
       setBudget("");
+      setPeriod("");
       create.reset();
     }
   }
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const body: NewUser = { ...form, max_budget: optionalNumber(budget) };
+    const body: NewUser = {
+      ...form,
+      max_budget: optionalNumber(budget),
+      budget_duration: period,
+    };
     create.mutate(body, {
       onSuccess: (user) => {
         toast.success(`${user.name} can now sign in`);
@@ -297,6 +304,7 @@ function CreateUserDialog() {
                   onChange={(e) => setBudget(e.target.value)}
                 />
               </Field>
+              <BudgetResetField id="user-reset" value={period} onChange={setPeriod} />
             </div>
             {create.error && (
               <p role="alert" className="text-sm text-destructive">
@@ -319,6 +327,7 @@ function EditUserDialog({ user }: { user: User }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(user.name);
   const [budget, setBudget] = useState(user.max_budget?.toString() ?? "");
+  const [period, setPeriod] = useState(user.budget_duration ?? "");
   const update = useUpdateUser();
 
   function onOpenChange(next: boolean) {
@@ -326,6 +335,7 @@ function EditUserDialog({ user }: { user: User }) {
     if (!next) {
       setName(user.name);
       setBudget(user.max_budget?.toString() ?? "");
+      setPeriod(user.budget_duration ?? "");
       update.reset();
     }
   }
@@ -333,7 +343,12 @@ function EditUserDialog({ user }: { user: User }) {
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     update.mutate(
-      { id: user.id, name: name.trim(), max_budget: optionalNumber(budget) },
+      {
+        id: user.id,
+        name: name.trim(),
+        max_budget: optionalNumber(budget),
+        budget_duration: period,
+      },
       {
         onSuccess: () => {
           toast.success(`${name.trim()} saved`);
@@ -363,18 +378,21 @@ function EditUserDialog({ user }: { user: User }) {
                 required
               />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="edit-user-budget">Max budget $</FieldLabel>
-              <Input
-                id="edit-user-budget"
-                type="number"
-                step="any"
-                min="0"
-                placeholder="none"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field>
+                <FieldLabel htmlFor="edit-user-budget">Max budget $</FieldLabel>
+                <Input
+                  id="edit-user-budget"
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="none"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                />
+              </Field>
+              <BudgetResetField id="edit-user-reset" value={period} onChange={setPeriod} />
+            </div>
             <DialogFooter>
               <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
               <Button type="submit" disabled={update.isPending}>

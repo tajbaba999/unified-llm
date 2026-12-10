@@ -487,6 +487,16 @@ export interface components {
         };
         ApiKey: {
             blocked: boolean;
+            /**
+             * @description How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+             * @example 30 days
+             */
+            budget_duration?: string | null;
+            /**
+             * Format: date-time
+             * @description When `spend` next resets
+             */
+            budget_reset_at?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -637,6 +647,8 @@ export interface components {
             role: components["schemas"]["TeamRole"];
         };
         NewApiKey: {
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             /**
              * Format: int64
              * @description 1 to 3650; omit for no expiry
@@ -699,6 +711,8 @@ export interface components {
             name: string;
         };
         NewTeam: {
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             /** Format: double */
             max_budget?: number | null;
             models?: string[] | null;
@@ -709,6 +723,8 @@ export interface components {
             tpm_limit?: number | null;
         };
         NewUser: {
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             email: string;
             /** Format: double */
             max_budget?: number | null;
@@ -744,6 +760,16 @@ export interface components {
         Role: "proxy_admin" | "proxy_admin_viewer" | "internal_user" | "internal_user_viewer";
         Team: {
             blocked: boolean;
+            /**
+             * @description How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+             * @example 30 days
+             */
+            budget_duration?: string | null;
+            /**
+             * Format: date-time
+             * @description When `spend` next resets
+             */
+            budget_reset_at?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
@@ -785,6 +811,8 @@ export interface components {
             requests: number;
         };
         UpdateApiKey: {
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             /** Format: double */
             max_budget?: number | null;
             models?: string[] | null;
@@ -823,6 +851,8 @@ export interface components {
         };
         UpdateTeam: {
             blocked?: boolean | null;
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             /** Format: double */
             max_budget?: number | null;
             models?: string[] | null;
@@ -834,6 +864,8 @@ export interface components {
         };
         /** @description Fields to change; omitted fields stay as they are */
         UpdateUser: {
+            /** @description Reset `spend` every period: `30d`, `7d`, `24h`, `1mo`… `""` = never */
+            budget_duration?: string | null;
             is_active?: boolean | null;
             /** Format: double */
             max_budget?: number | null;
@@ -841,6 +873,16 @@ export interface components {
             role?: components["schemas"]["Role"] | null;
         };
         User: {
+            /**
+             * @description How often `spend` resets to 0, e.g. `30 days`; null = never (lifetime budget)
+             * @example 30 days
+             */
+            budget_duration?: string | null;
+            /**
+             * Format: date-time
+             * @description When `spend` next resets
+             */
+            budget_reset_at?: string | null;
             /** Format: date-time */
             created_at: string;
             email: string;

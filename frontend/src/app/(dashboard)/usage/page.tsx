@@ -96,7 +96,7 @@ function AllUsage() {
                     <div className="text-xs text-muted-foreground">{u.email}</div>
                   </TableCell>
                   <TableCell>
-                    <SpendBudget spend={u.spend} max={u.max_budget} />
+                    <SpendBudget spend={u.spend} max={u.max_budget} resetAt={u.budget_reset_at} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -122,7 +122,7 @@ function AllUsage() {
                 <TableRow key={t.id}>
                   <TableCell className="font-medium">{t.name}</TableCell>
                   <TableCell>
-                    <SpendBudget spend={t.spend} max={t.max_budget} />
+                    <SpendBudget spend={t.spend} max={t.max_budget} resetAt={t.budget_reset_at} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -176,7 +176,7 @@ function OwnUsage() {
                   <TableRow key={k.id}>
                     <TableCell className="font-medium">{k.name}</TableCell>
                     <TableCell>
-                      <SpendBudget spend={k.spend} max={k.max_budget} />
+                      <SpendBudget spend={k.spend} max={k.max_budget} resetAt={k.budget_reset_at} />
                     </TableCell>
                   </TableRow>
                 ))}

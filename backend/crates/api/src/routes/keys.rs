@@ -15,11 +15,13 @@ use ullm_core::{
 use crate::{
     audit,
     auth::{self, Principal},
+    budget,
     models::{ApiKey, CreatedApiKey, NewApiKey, UpdateApiKey},
 };
 
 const KEY_COLS: &str = "id, name, key_prefix, user_id, team_id, models, max_budget, spend, \
-                        rpm_limit, tpm_limit, expires_at, blocked, last_used_at, created_at";
+                        budget_duration, budget_reset_at, rpm_limit, tpm_limit, expires_at, \
+                        blocked, last_used_at, created_at";
 
 /// May the caller change or delete this key?
 /// Admins: any key. Owners: their own. Team admins: their team's keys.
@@ -149,11 +151,15 @@ pub async fn create_key(
         }
     };
 
+    let duration = budget::parse(body.budget_duration.as_deref())?;
+
     let generated = tokens::generate_api_key();
     let sql = format!(
-        "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, team_id, models,
-                               max_budget, rpm_limit, tpm_limit, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {KEY_COLS}"
+        "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, team_id, models, max_budget,
+                               rpm_limit, tpm_limit, expires_at, budget_duration, budget_reset_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                 NULLIF($11, ''), now() + NULLIF($11, '')::interval)
+         RETURNING {KEY_COLS}"
     );
     let api_key = sqlx::query_as::<_, ApiKey>(&sql)
         .bind(&generated.hash)
@@ -166,6 +172,7 @@ pub async fn create_key(
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
         .bind(expires_at)
+        .bind(duration)
         .fetch_one(&db)
         .await?;
 
@@ -205,12 +212,16 @@ pub async fn update_key(
             check_models_within_team(&db, team_id, models).await?;
         }
     }
-    let details = json!({ "models": body.models, "max_budget": body.max_budget, "rpm_limit": body.rpm_limit });
+    let duration = budget::parse(body.budget_duration.as_deref())?;
+    let details = json!({ "models": body.models, "max_budget": body.max_budget,
+                          "budget_duration": duration, "rpm_limit": body.rpm_limit });
     let sql = format!(
         "UPDATE api_keys SET name = COALESCE($2, name), models = COALESCE($3, models),
              max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
-             tpm_limit = COALESCE($6, tpm_limit)
-         WHERE id = $1 RETURNING {KEY_COLS}"
+             tpm_limit = COALESCE($6, tpm_limit),
+             {}
+         WHERE id = $1 RETURNING {KEY_COLS}",
+        budget::set_sql(7)
     );
     let key = sqlx::query_as::<_, ApiKey>(&sql)
         .bind(id)
@@ -219,6 +230,7 @@ pub async fn update_key(
         .bind(body.max_budget)
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
+        .bind(duration)
         .fetch_one(&db)
         .await?;
     audit::record(&db, &p, "key.update", format!("key:{id}"), details).await;

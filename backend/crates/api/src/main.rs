@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+mod budget;
 mod models;
 mod routes;
 mod state;
@@ -21,6 +22,7 @@ async fn main() {
     let pool = db::init_pool(&database_url).await;
     auth::bootstrap_admin(&pool).await;
     auth::session::spawn_cleanup(pool.clone());
+    budget::spawn_resets(pool.clone());
 
     let gateway = GatewayState::new(pool.clone(), master_key_hash.clone(), secrets.clone());
     let state = AppState {

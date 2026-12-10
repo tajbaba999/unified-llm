@@ -13,10 +13,12 @@ use ullm_core::{
 use crate::{
     audit,
     auth::{Principal, password},
+    budget,
     models::{NewUser, UpdateUser, User},
 };
 
-const USER_COLS: &str = "id, name, email, role, is_active, max_budget, spend, created_at";
+const USER_COLS: &str = "id, name, email, role, is_active, max_budget, spend, budget_duration, \
+                         budget_reset_at, created_at";
 
 /// List users
 #[utoipa::path(get, path = "/api/v1/users", tag = "users",
@@ -44,10 +46,12 @@ pub async fn create_user(
     }
     let hash = password::hash(&body.password)?;
     let role = body.role.unwrap_or(Role::InternalUser);
+    let duration = budget::parse(body.budget_duration.as_deref())?;
 
     let sql = format!(
-        "INSERT INTO users (name, email, password_hash, role, max_budget)
-         VALUES ($1, $2, $3, $4, $5) RETURNING {USER_COLS}"
+        "INSERT INTO users (name, email, password_hash, role, max_budget, budget_duration, budget_reset_at)
+         VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), now() + NULLIF($6, '')::interval)
+         RETURNING {USER_COLS}"
     );
     let user = sqlx::query_as::<_, User>(&sql)
         .bind(name)
@@ -55,6 +59,7 @@ pub async fn create_user(
         .bind(hash)
         .bind(role)
         .bind(body.max_budget)
+        .bind(duration)
         .fetch_one(&db)
         .await?;
     audit::record(
@@ -79,8 +84,9 @@ pub async fn update_user(
     Json(body): Json<UpdateUser>,
 ) -> AppResult<Json<User>> {
     p.require(Permission::UsersWrite)?;
-    let details =
-        json!({ "role": body.role, "is_active": body.is_active, "max_budget": body.max_budget });
+    let duration = budget::parse(body.budget_duration.as_deref())?;
+    let details = json!({ "role": body.role, "is_active": body.is_active,
+                          "max_budget": body.max_budget, "budget_duration": duration });
     let access_changed = body.role.is_some() || body.is_active == Some(false);
 
     let mut tx = db.begin().await?;
@@ -98,8 +104,10 @@ pub async fn update_user(
 
     let sql = format!(
         "UPDATE users SET name = COALESCE($2, name), role = COALESCE($3, role),
-                          is_active = COALESCE($4, is_active), max_budget = COALESCE($5, max_budget)
-         WHERE id = $1 RETURNING {USER_COLS}"
+                          is_active = COALESCE($4, is_active), max_budget = COALESCE($5, max_budget),
+                          {}
+         WHERE id = $1 RETURNING {USER_COLS}",
+        budget::set_sql(6)
     );
     let user = sqlx::query_as::<_, User>(&sql)
         .bind(id)
@@ -107,6 +115,7 @@ pub async fn update_user(
         .bind(body.role)
         .bind(body.is_active)
         .bind(body.max_budget)
+        .bind(duration)
         .fetch_one(&mut *tx)
         .await?;
 
