@@ -21,6 +21,18 @@ services:
       timeout: 5s
       retries: 10
 
+  # Shared rate-limit counters and login lockouts. Short-lived keys only, so no persistence.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
   api:
     build: ./backend
     image: unified-llm-api
@@ -29,6 +41,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@db:5432/unified_llm}
       # Dev-only, same as backend/.env.example
       ULLM_ENCRYPTION_KEY: b1e67c654116850233fda0b222e2d6689229db4016658d32ffb019fbb6c18695
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       RUST_LOG: info
     ports:
       - "8000:8000"
@@ -36,6 +49,8 @@ services:
       db:
         condition: service_healthy
         required: false # ignored when the bundled database isn't started
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   web:

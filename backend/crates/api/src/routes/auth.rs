@@ -22,7 +22,7 @@ pub async fn login(
     Json(body): Json<LoginRequest>,
 ) -> AppResult<impl IntoResponse> {
     let email = body.email.trim().to_lowercase();
-    state.login_limiter.check(&email)?;
+    state.login_limiter.check(&email).await?;
 
     let user: Option<(i32, Option<String>)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE lower(email) = $1 AND is_active")
@@ -33,10 +33,10 @@ pub async fn login(
     // Always verify (against a dummy when there's no user) so timing reveals nothing
     let ok = password::verify(&body.password, hash.as_deref());
     let Some(user_id) = id.filter(|_| ok) else {
-        state.login_limiter.failed(&email);
+        state.login_limiter.failed(&email).await;
         return Err(AppError::Unauthorized);
     };
-    state.login_limiter.succeeded(&email);
+    state.login_limiter.succeeded(&email).await;
 
     let token = session::create(&state.db, user_id).await?;
     Ok((

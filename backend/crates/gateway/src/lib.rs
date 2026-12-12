@@ -8,6 +8,7 @@ mod error;
 mod events;
 mod gateway;
 mod limits;
+pub use limits::redis_from_env;
 mod metrics;
 mod models;
 mod providers;
@@ -47,8 +48,14 @@ pub struct GatewayState {
 }
 
 impl GatewayState {
-    pub fn new(db: PgPool, master_key_hash: Option<String>, secrets: Arc<SecretBox>) -> Self {
-        let limiter = Arc::new(limits::RateLimiter::default());
+    /// `redis`: share rate-limit counts across instances (see `redis_from_env`); `None` = in memory
+    pub fn new(
+        db: PgPool,
+        master_key_hash: Option<String>,
+        secrets: Arc<SecretBox>,
+        redis: Option<redis::aio::ConnectionManager>,
+    ) -> Self {
+        let limiter = Arc::new(limits::RateLimiter::new(redis));
         let metrics = Arc::new(Metrics::new());
         Self {
             llm: Arc::new(gateway::Gateway::new(

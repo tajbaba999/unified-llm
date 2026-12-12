@@ -180,13 +180,17 @@ impl FromRequestParts<GatewayState> for KeyContext {
 
         state
             .limiter
-            .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)?;
+            .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)
+            .await?;
         if let Some(team_id) = row.team_id {
-            state.limiter.check(
-                &format!("team:{team_id}"),
-                row.team_rpm_limit,
-                row.team_tpm_limit,
-            )?;
+            state
+                .limiter
+                .check(
+                    &format!("team:{team_id}"),
+                    row.team_rpm_limit,
+                    row.team_tpm_limit,
+                )
+                .await?;
         }
         touch(state.db.clone(), row.id);
         Ok(row.into_context())
