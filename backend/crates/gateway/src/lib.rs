@@ -9,6 +9,7 @@ mod chat;
 mod embeddings;
 mod error;
 mod events;
+mod export;
 mod gateway;
 pub mod guardrails;
 mod limits;

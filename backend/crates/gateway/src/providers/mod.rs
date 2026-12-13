@@ -212,6 +212,20 @@ pub struct Part {
 }
 
 impl Payload {
+    /// The request for logging integrations; uploaded files by name and size only
+    pub fn for_log(&self) -> Value {
+        match self {
+            Payload::Json(v) => v.clone(),
+            Payload::Form(parts) => {
+                let field = |p: &Part| match &p.file_name {
+                    Some(f) => json!(format!("[file {f}, {} bytes]", p.data.len())),
+                    None => json!(String::from_utf8_lossy(&p.data)),
+                };
+                Value::Object(parts.iter().map(|p| (p.name.clone(), field(p))).collect())
+            }
+        }
+    }
+
     pub fn model(&self) -> Option<String> {
         match self {
             Payload::Json(v) => v["model"].as_str().map(str::to_string),
