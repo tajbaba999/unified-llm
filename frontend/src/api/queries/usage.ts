@@ -6,6 +6,7 @@ export type Analytics = components["schemas"]["Analytics"];
 export type DailyPoint = components["schemas"]["DailyPoint"];
 export type ModelUsage = components["schemas"]["ModelUsage"];
 export type LogEntry = components["schemas"]["LogEntry"];
+export type LogDetail = components["schemas"]["LogDetail"];
 export type LogFilters = Omit<
   NonNullable<paths["/api/v1/usage/logs"]["get"]["parameters"]["query"]>,
   "before" | "limit"
@@ -34,5 +35,15 @@ export function useLogs(filters: LogFilters) {
       ),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (page) => page.next_before ?? undefined,
+  });
+}
+
+/** One request with its prompt and reply */
+export function useLogDetail(id: number | null) {
+  return useQuery({
+    queryKey: ["logs", "detail", id] as const,
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/usage/logs/{id}", { params: { path: { id: id! } }, signal })),
+    enabled: id != null,
   });
 }

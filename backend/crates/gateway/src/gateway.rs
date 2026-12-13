@@ -50,6 +50,8 @@ pub struct Gateway {
     cache: Cache,
     /// Logging integrations (Langfuse, Datadog, OpenTelemetry), when any are set up
     export: Option<Arc<Exporter>>,
+    /// Keep prompts and replies (Logs page, integrations); off with `LOG_MESSAGES=false`
+    log_messages: bool,
 }
 
 /// Everything needed to record a finished request, owned so it can move into a stream that
@@ -67,7 +69,9 @@ struct Recorder {
     /// Holds the key's parallel-request slot until the response (or stream) is done
     _in_flight: Option<Arc<InFlight>>,
     export: Option<Arc<Exporter>>,
-    /// The API and the request, as logging integrations get them
+    /// Whether prompts and replies are kept
+    messages: bool,
+    /// The API and the request, as the Logs page and integrations get them
     input: Option<Arc<(String, Value)>>,
 }
 
@@ -84,20 +88,25 @@ impl Recorder {
             tags: key.tags.clone(),
             _in_flight: key.in_flight.clone(),
             export: gw.export.clone(),
+            messages: gw.log_messages,
             input: None,
         }
     }
 
-    /// Keeps the request for logging integrations, when any are set up
+    /// Keeps the API and, unless `LOG_MESSAGES=false`, the request
     fn with_input(mut self, api: &str, input: impl FnOnce() -> Value) -> Self {
-        if let Some(export) = &self.export {
-            self.input = Some(Arc::new((api.to_string(), export.prepare(input()))));
-        }
+        let input = if self.messages {
+            export::shrink(input())
+        } else {
+            Value::Null
+        };
+        self.input = Some(Arc::new((api.to_string(), input)));
         self
     }
 
+    /// Whether to put the reply together for keeping
     fn logs(&self) -> bool {
-        self.export.is_some()
+        self.messages
     }
 
     /// `metric_model` is the catalog name (bounded) for Prometheus labels; `event_model` is the
@@ -116,7 +125,7 @@ impl Recorder {
         out_cost: Option<f64>,
         latency_ms: u64,
         streaming: bool,
-        // The reply for logging integrations (`null` if they're off), or what went wrong
+        // The reply (`null` if not kept), or what went wrong
         result: Result<Value, &str>,
     ) {
         let cost = spend::cost(in_cost, out_cost, prompt, completion);
@@ -146,6 +155,12 @@ impl Recorder {
             cost,
             latency_ms as f64 / 1000.0,
         );
+        let (output, error) = match result {
+            Ok(output) if self.messages => (export::shrink(output), None),
+            Ok(_) => (Value::Null, None),
+            Err(e) => (Value::Null, Some(e.to_string())),
+        };
+        let (api, input) = self.input.as_deref().cloned().unwrap_or_default();
         events::record(
             self.db.clone(),
             events::Event {
@@ -163,15 +178,14 @@ impl Recorder {
                 streaming,
                 end_user: self.end_user.as_deref(),
                 tags: &self.tags,
+                api: &api,
+                request: &input,
+                response: &output,
+                error: error.as_deref(),
             },
         );
 
         if let Some(export) = &self.export {
-            let (output, error) = match result {
-                Ok(output) => (export.prepare(output), None),
-                Err(e) => (Value::Null, Some(e.to_string())),
-            };
-            let (api, input) = self.input.as_deref().cloned().unwrap_or_default();
             let ids = ullm_core::tokens::random_token();
             export.send(Entry {
                 id: ids[..32].into(),
@@ -260,6 +274,7 @@ impl Gateway {
             timeout,
             cache: Cache::new(redis, env_u64("LLM_CACHE_TTL_SECS", 0)),
             export: Exporter::from_env().map(Arc::new),
+            log_messages: std::env::var("LOG_MESSAGES").map_or(true, |v| v.trim() != "false"),
         }
     }
 
@@ -346,8 +361,9 @@ impl Gateway {
     /// A request a guardrail refused, for the Logs page and logging integrations
     pub(crate) fn refused(&self, key: &KeyContext, req: &Value, error: &LlmError) {
         let model = req["model"].as_str().unwrap_or_default();
+        // Not what it said: it was blocked for a reason (a card number, say)
         Recorder::new(self, key)
-            .with_input("guardrails", || req.clone())
+            .with_input("guardrails", || Value::Null)
             .fail(model, "unknown", "-", error.status, 0, &error.message);
     }
 
@@ -1228,15 +1244,11 @@ mod logging_tests {
             .unwrap();
         let secrets = Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap());
         let mut gw = Gateway::new(db, secrets, Arc::default(), Arc::new(Metrics::new()), None);
-        // Off unless set up: the request isn't even copied
-        assert!(
-            Recorder::new(&gw, &KeyContext::master())
-                .with_input("x", || unreachable!())
-                .input
-                .is_none()
-        );
+        // Kept for the Logs page even with no integrations set up
+        let kept = Recorder::new(&gw, &KeyContext::master()).with_input("x", || json!("hi"));
+        assert_eq!(kept.input.as_deref(), Some(&("x".to_string(), json!("hi"))));
 
-        let (export, mut logged) = Exporter::channel(true);
+        let (export, mut logged) = Exporter::channel();
         gw.export = Some(Arc::new(export));
         let ask = json!({ "model": "m", "messages": [{ "role": "user", "content": "hi there" }] });
         let rec = Recorder::new(&gw, &KeyContext::master()).with_input("messages", || ask.clone());
@@ -1327,6 +1339,44 @@ mod logging_tests {
             ("error_502", Some("upstream broke"))
         );
         assert_eq!(e.output, Value::Null);
+
+        // A request a guardrail blocked: why, but not what it said
+        let card = json!({ "model": "m", "messages": [{ "role": "user", "content": "4111 1111 1111 1111" }] });
+        gw.refused(
+            &KeyContext::master(),
+            &card,
+            &LlmError::guardrail("pii", "the request contains a card number"),
+        );
+        let e = next().await;
+        assert_eq!(
+            (e.api.as_str(), e.input.clone()),
+            ("guardrails", Value::Null)
+        );
+        assert!(e.error.unwrap().contains("card number"));
+
+        // `LOG_MESSAGES=false`: neither is kept, and the request isn't even copied
+        gw.log_messages = false;
+        let rec =
+            Recorder::new(&gw, &KeyContext::master()).with_input("messages", || unreachable!());
+        rec.record(
+            "m",
+            "m",
+            "p",
+            "success",
+            200,
+            1,
+            1,
+            None,
+            None,
+            5,
+            false,
+            Ok(json!("secret reply")),
+        );
+        let e = next().await;
+        assert_eq!(
+            (e.api.as_str(), e.input, e.output),
+            ("messages", Value::Null, Value::Null)
+        );
     }
 }
 

@@ -1,10 +1,11 @@
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{Path, Query, State},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use serde_json::Value;
+use sqlx::{PgPool, types};
 use ullm_core::{
     error::{AppError, AppResult},
     permissions::Permission,
@@ -212,6 +213,24 @@ pub struct LogEntry {
     pub team_name: Option<String>,
 }
 
+/// One request with what it asked and got back
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct LogDetail {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub entry: LogEntry,
+    /// The API called, e.g. `chat/completions`
+    pub api: Option<String>,
+    /// As the provider got it, after guardrail masking. Null when not kept: `LOG_MESSAGES=false`,
+    /// blocked by a guardrail, or from before prompts were kept.
+    #[schema(value_type = Option<Value>)]
+    pub request: Option<types::Json<Value>>,
+    #[schema(value_type = Option<Value>)]
+    pub response: Option<types::Json<Value>>,
+    /// What went wrong, for failed requests
+    pub error: Option<String>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct LogPage {
     pub items: Vec<LogEntry>,
@@ -219,8 +238,8 @@ pub struct LogPage {
     pub next_before: Option<i64>,
 }
 
-/// Request log, newest first: one row per request through the gateway, without prompts or
-/// replies. With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+/// Request log, newest first: one row per request through the gateway (prompts and replies are
+/// in each request's details). With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
 #[utoipa::path(get, path = "/api/v1/usage/logs", tag = "usage",
     params(LogQuery),
     responses((status = 200, body = LogPage), (status = 403, description = "Needs `usage:read:own`")))]
@@ -234,15 +253,8 @@ pub async fn logs(
     let success = q.status.map(|s| matches!(s, LogStatus::Success));
 
     // One extra row tells whether there's a next page
-    let mut items = sqlx::query_as::<_, LogEntry>(
-        "SELECT e.id, e.created_at, e.model, e.provider, e.status, e.status_code,
-                e.prompt_tokens, e.completion_tokens, e.cost_usd, e.latency_ms, e.streaming,
-                e.end_user, e.tags, e.key_id, k.name AS key_name, e.user_id,
-                u.email AS user_email, e.team_id, t.name AS team_name
-         FROM request_events e
-         LEFT JOIN api_keys k ON k.id = e.key_id
-         LEFT JOIN users u ON u.id = e.user_id
-         LEFT JOIN teams t ON t.id = e.team_id
+    let mut items = sqlx::query_as::<_, LogEntry>(&format!(
+        "SELECT {LOG_COLUMNS}
          WHERE ($1::int8 IS NULL OR e.id < $1)
            AND ($2::int IS NULL OR e.user_id = $2)
            AND ($3::bool IS NULL OR (e.status = 'success') = $3)
@@ -251,8 +263,8 @@ pub async fn logs(
            AND ($6::text IS NULL OR e.end_user = $6)
            AND ($7::text IS NULL OR $7 = ANY(e.tags))
          ORDER BY e.id DESC
-         LIMIT $8",
-    )
+         LIMIT $8"
+    ))
     .bind(q.before)
     .bind(scope)
     .bind(success)
@@ -271,4 +283,38 @@ pub async fn logs(
         None
     };
     Ok(Json(LogPage { items, next_before }))
+}
+
+/// A log row's fields, and the tables they come from
+const LOG_COLUMNS: &str = "e.id, e.created_at, e.model, e.provider, e.status, e.status_code,
+    e.prompt_tokens, e.completion_tokens, e.cost_usd, e.latency_ms, e.streaming,
+    e.end_user, e.tags, e.key_id, k.name AS key_name, e.user_id,
+    u.email AS user_email, e.team_id, t.name AS team_name
+    FROM request_events e
+    LEFT JOIN api_keys k ON k.id = e.key_id
+    LEFT JOIN users u ON u.id = e.user_id
+    LEFT JOIN teams t ON t.id = e.team_id";
+
+/// One request with its prompt and reply. Scoped like the log: someone else's is a 404.
+#[utoipa::path(get, path = "/api/v1/usage/logs/{id}", tag = "usage",
+    params(("id" = i64, Path, description = "The request's id")),
+    responses((status = 200, body = LogDetail), (status = 403, description = "Needs `usage:read:own`"),
+              (status = 404, description = "No such request, or not yours")))]
+pub async fn log_detail(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<LogDetail>> {
+    let scope = scope(&p)?;
+    let sql = format!(
+        "SELECT e.api, e.request, e.response, e.error, {LOG_COLUMNS}
+         WHERE e.id = $1 AND ($2::int IS NULL OR e.user_id = $2)"
+    );
+    sqlx::query_as::<_, LogDetail>(&sql)
+        .bind(id)
+        .bind(scope)
+        .fetch_optional(&db)
+        .await?
+        .map(Json)
+        .ok_or(AppError::NotFound)
 }

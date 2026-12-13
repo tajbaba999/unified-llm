@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useKeys } from "@/api/queries/keys";
 import { type LogEntry, type LogFilters, useLogs } from "@/api/queries/usage";
+import { keyLabel, LogDetails, StatusBadge } from "@/components/log-details";
 import { NoAccess } from "@/components/no-access";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatMoney, formatTimestamp } from "@/lib/format";
+import { formatLatency, formatMoney, formatTimestamp } from "@/lib/format";
 import { useCan } from "@/lib/permissions";
 
 export default function LogsPage() {
@@ -49,6 +50,7 @@ function Logs() {
   const seesAll = useCan("usage:read:all");
   const { data: keys } = useKeys();
   const [status, setStatus] = useState<Status>("all");
+  const [open, setOpen] = useState<LogEntry | null>(null);
   const [keyId, setKeyId] = useState(0);
   const [text, setText] = useState<Text>({ model: "", end_user: "", tag: "" });
   // Typing waits for a pause before querying
@@ -80,7 +82,7 @@ function Logs() {
           <h1 className="text-2xl font-semibold">Logs</h1>
           <p className="text-sm text-muted-foreground">
             {seesAll ? "Every request" : "Your requests"} through the gateway, newest first.
-            Prompts and replies aren&apos;t stored.
+            Click one to see what it asked and got back.
           </p>
         </div>
         <Button variant="outline" onClick={() => logs.refetch()} disabled={logs.isFetching}>
@@ -161,7 +163,7 @@ function Logs() {
             </TableHeader>
             <TableBody>
               {rows.map((e) => (
-                <Row key={e.id} e={e} showUser={seesAll} />
+                <Row key={e.id} e={e} showUser={seesAll} onOpen={setOpen} />
               ))}
             </TableBody>
           </Table>
@@ -178,26 +180,33 @@ function Logs() {
           )}
         </>
       )}
+      <LogDetails entry={open} onClose={() => setOpen(null)} />
     </div>
   );
 }
 
-function Row({ e, showUser }: { e: LogEntry; showUser: boolean }) {
-  const key = e.key_name ?? (e.key_id ? `Deleted key #${e.key_id}` : "Master key");
+function Row({
+  e,
+  showUser,
+  onOpen,
+}: {
+  e: LogEntry;
+  showUser: boolean;
+  onOpen: (e: LogEntry) => void;
+}) {
   const owner = [showUser ? e.user_email : null, e.team_name].filter(Boolean).join(" · ");
   return (
-    <TableRow>
+    <TableRow
+      className="cursor-pointer"
+      tabIndex={0}
+      onClick={() => onOpen(e)}
+      onKeyDown={(k) => k.key === "Enter" && onOpen(e)}
+    >
       <TableCell className="whitespace-nowrap tabular-nums" title={`Request #${e.id}`}>
         {formatTimestamp(e.created_at)}
       </TableCell>
       <TableCell>
-        {e.status === "success" ? (
-          <Badge variant="secondary">Success</Badge>
-        ) : (
-          <Badge variant="destructive">
-            {e.status_code ? `Error ${e.status_code}` : e.status}
-          </Badge>
-        )}
+        <StatusBadge e={e} />
       </TableCell>
       <TableCell>
         <div className="font-medium">{e.model}</div>
@@ -207,7 +216,7 @@ function Row({ e, showUser }: { e: LogEntry; showUser: boolean }) {
         </div>
       </TableCell>
       <TableCell>
-        <div className="font-medium">{key}</div>
+        <div className="font-medium">{keyLabel(e)}</div>
         {owner && <div className="text-xs text-muted-foreground">{owner}</div>}
       </TableCell>
       <TableCell
@@ -217,9 +226,7 @@ function Row({ e, showUser }: { e: LogEntry; showUser: boolean }) {
         {(e.prompt_tokens + e.completion_tokens).toLocaleString()}
       </TableCell>
       <TableCell className="text-right tabular-nums">{formatMoney(e.cost_usd)}</TableCell>
-      <TableCell className="text-right tabular-nums">
-        {e.latency_ms >= 1000 ? `${(e.latency_ms / 1000).toFixed(1)} s` : `${e.latency_ms} ms`}
-      </TableCell>
+      <TableCell className="text-right tabular-nums">{formatLatency(e.latency_ms)}</TableCell>
       <TableCell>
         {e.end_user && <div className="text-sm">{e.end_user}</div>}
         {e.tags.length > 0 && (

@@ -47,7 +47,7 @@ use crate::{auth::session, state::AppState};
         llm_models::list_deployments, llm_models::create_deployment,
         llm_models::update_deployment, llm_models::delete_deployment,
         usage::analytics,
-        usage::logs,
+        usage::logs, usage::log_detail,
         audit_log::list,
     ),
     modifiers(&SecuritySchemes),
@@ -173,6 +173,7 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         )
         .route("/usage/analytics", get(usage::analytics))
         .route("/usage/logs", get(usage::logs))
+        .route("/usage/logs/{id}", get(usage::log_detail))
         .route("/audit", get(audit_log::list));
 
     Router::new()

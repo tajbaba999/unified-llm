@@ -28,7 +28,7 @@ pub(crate) struct Entry {
     pub team_id: Option<i64>,
     pub end_user: Option<String>,
     pub tags: Vec<String>,
-    /// The request as sent and the reply; `null` with `LOG_MESSAGES=false`
+    /// The request as sent and the reply; `null` when not kept (`LOG_MESSAGES=false`)
     pub input: Value,
     pub output: Value,
     pub error: Option<String>,
@@ -37,7 +37,6 @@ pub(crate) struct Entry {
 
 pub(crate) struct Exporter {
     tx: mpsc::Sender<Entry>,
-    messages: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -161,8 +160,7 @@ impl Exporter {
             .expect("Failed to build the HTTP client");
         let (tx, rx) = mpsc::channel(10_000);
         tokio::spawn(worker(rx, http, to));
-        let messages = env("LOG_MESSAGES").as_deref() != Some("false");
-        Some(Self { tx, messages })
+        Some(Self { tx })
     }
 
     /// Never waits: when the destinations fall far behind, entries are dropped
@@ -172,23 +170,15 @@ impl Exporter {
         }
     }
 
-    /// Prompts and replies as they'll be logged: big base64 data and very long text cut down
-    pub(crate) fn prepare(&self, v: Value) -> Value {
-        if self.messages {
-            shrink(v)
-        } else {
-            Value::Null
-        }
-    }
-
     #[cfg(test)]
-    pub(crate) fn channel(messages: bool) -> (Self, mpsc::Receiver<Entry>) {
+    pub(crate) fn channel() -> (Self, mpsc::Receiver<Entry>) {
         let (tx, rx) = mpsc::channel(100);
-        (Self { tx, messages }, rx)
+        (Self { tx }, rx)
     }
 }
 
-fn shrink(v: Value) -> Value {
+/// Prompts and replies as they're kept: big base64 data and very long text cut down
+pub(crate) fn shrink(v: Value) -> Value {
     match v {
         Value::String(s) => Value::String(shrink_text(s)),
         Value::Array(items) => items.into_iter().map(shrink).collect(),
@@ -502,10 +492,9 @@ pub(crate) mod tests {
 
     #[test]
     fn cuts_down_what_is_logged() {
-        let (on, _rx) = Exporter::channel(true);
         let image = "A".repeat(5_000);
         let long = "word ".repeat(20_000);
-        let v = on.prepare(json!({
+        let v = shrink(json!({
             "messages": [{ "role": "user", "content": [
                 { "type": "text", "text": "what's this?" },
                 { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{image}") } },
@@ -527,9 +516,6 @@ pub(crate) mod tests {
             &essay[essay.len() - 30..]
         );
         assert_eq!(v["n"], 1);
-
-        let (off, _rx) = Exporter::channel(false);
-        assert_eq!(off.prepare(json!({ "messages": [] })), Value::Null);
     }
 
     /// What a fake receiver got: (path, headers, body)
