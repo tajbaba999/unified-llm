@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::error::LlmError;
 
-const API_VERSION: &str = "2023-06-01";
+pub(crate) const API_VERSION: &str = "2023-06-01";
 /// Anthropic requires `max_tokens`; OpenAI callers often leave it out
 const DEFAULT_MAX_TOKENS: u64 = 4096;
 

@@ -29,6 +29,13 @@ pub fn attribution(req: &mut Value) -> Result<(Option<String>, Vec<String>), Llm
         }
         _ => return Err(LlmError::invalid_request("`user` must be a string")),
     };
+    // Anthropic's end-user field; it's theirs to validate, so a long one is just not used
+    let end_user = end_user.or_else(|| {
+        req["metadata"]["user_id"]
+            .as_str()
+            .filter(|u| !u.is_empty() && u.chars().count() <= MAX_END_USER)
+            .map(str::to_string)
+    });
 
     let Some(fields) = req.as_object_mut() else {
         return Ok((end_user, vec![]));
@@ -206,6 +213,11 @@ mod tests {
 
         let mut req = json!({ "model": "m" });
         assert_eq!(attribution(&mut req).unwrap(), (None, vec![]));
+
+        // Anthropic's `metadata.user_id` counts as the end user and stays in the request
+        let mut req = json!({ "model": "m", "metadata": { "user_id": "u-7" } });
+        assert_eq!(attribution(&mut req).unwrap().0.as_deref(), Some("u-7"));
+        assert_eq!(req["metadata"]["user_id"], "u-7");
     }
 
     #[test]

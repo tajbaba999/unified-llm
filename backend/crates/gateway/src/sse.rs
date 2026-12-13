@@ -34,6 +34,22 @@ where
     )
 }
 
+/// Passes `bytes` through untouched, calling `on_event` with each event's `data` on the way.
+/// ponytail: a last event with no closing blank line isn't seen; providers always send one.
+pub fn tap<S, E>(bytes: S, mut on_event: impl FnMut(&str)) -> impl Stream<Item = Result<Bytes, E>>
+where
+    S: Stream<Item = Result<Bytes, E>>,
+{
+    let mut parser = Parser::default();
+    bytes.map(move |chunk| {
+        if let Ok(c) = &chunk {
+            parser.feed(c);
+            parser.ready.drain(..).for_each(|data| on_event(&data));
+        }
+        chunk
+    })
+}
+
 #[derive(Default)]
 struct Parser {
     buf: Vec<u8>,
@@ -98,6 +114,25 @@ mod tests {
             let (a, b) = raw.as_bytes().split_at(cut);
             assert_eq!(collect(&[a, b]).await, want, "cut at {cut}");
         }
+    }
+
+    #[tokio::test]
+    async fn tap_passes_bytes_through_and_sees_events() {
+        let chunks: Vec<Result<Bytes, ()>> =
+            ["event: a\ndata: {\"n\"", ":1}\n\nevent: b\ndata: 2\n\n"]
+                .iter()
+                .map(|c| Ok(Bytes::from_static(c.as_bytes())))
+                .collect();
+        let mut seen = vec![];
+        let out: Vec<Bytes> = tap(stream::iter(chunks), |d| seen.push(d.to_string()))
+            .map(Result::unwrap)
+            .collect()
+            .await;
+        assert_eq!(
+            out.concat(),
+            b"event: a\ndata: {\"n\":1}\n\nevent: b\ndata: 2\n\n"
+        );
+        assert_eq!(seen, ["{\"n\":1}", "2"]);
     }
 
     #[tokio::test]
