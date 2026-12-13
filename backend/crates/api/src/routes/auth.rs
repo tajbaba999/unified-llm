@@ -1,8 +1,8 @@
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
-    response::IntoResponse,
+    response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -10,8 +10,11 @@ use ullm_core::error::{AppError, AppResult};
 
 use crate::{
     audit,
-    auth::{Principal, password, session},
-    models::{ChangePassword, LoginRequest, Me, MyTeam},
+    auth::{
+        Principal, password, session,
+        sso::{self, Attempt},
+    },
+    models::{ChangePassword, LoginRequest, Me, MyTeam, SsoReturn, SsoStart, SsoStatus},
     state::AppState,
 };
 
@@ -50,7 +53,14 @@ pub async fn login(
     };
     state.login_limiter.succeeded(&email).await;
     let me = format!("user:{user_id}");
-    audit::record_as(&state.db, &me, "auth.login", me.clone(), json!({})).await;
+    audit::record_as(
+        &state.db,
+        &me,
+        "auth.login",
+        me.clone(),
+        json!({ "method": "password" }),
+    )
+    .await;
 
     let token = session::create(&state.db, user_id).await?;
     Ok((
@@ -60,6 +70,119 @@ pub async fn login(
             session::cookie(&token, state.cookie_secure),
         )],
     ))
+}
+
+/// Whether single sign-on is set up
+#[utoipa::path(get, path = "/api/v1/auth/sso", tag = "auth", responses((status = 200, body = SsoStatus)))]
+pub async fn sso_status(State(state): State<AppState>) -> Json<SsoStatus> {
+    Json(SsoStatus {
+        enabled: state.sso.is_some(),
+    })
+}
+
+/// Start single sign-on: sends the browser to the identity provider
+#[utoipa::path(get, path = "/api/v1/auth/sso/login", tag = "auth", params(SsoStart),
+    responses((status = 303, description = "To the identity provider, or to `/login?sso_error=unavailable` if it can't be reached")))]
+pub async fn sso_login(State(state): State<AppState>, Query(q): Query<SsoStart>) -> Response {
+    let secure = state.cookie_secure;
+    let Some(sso) = &state.sso else {
+        return sso_failed(secure, "unavailable");
+    };
+    match sso.start(q.next.as_deref().unwrap_or("/")).await {
+        Ok((url, attempt)) => (
+            AppendHeaders([(header::SET_COOKIE, attempt.cookie(secure))]),
+            Redirect::to(&url),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::warn!("SSO: {e}");
+            sso_failed(secure, "unavailable")
+        }
+    }
+}
+
+/// Where the identity provider sends people back. Signs in the active user with the email the
+/// provider verified; nobody else (access still comes from an admin).
+#[utoipa::path(get, path = "/api/v1/auth/sso/callback", tag = "auth", params(SsoReturn),
+    responses((status = 303, description = "Signed in (sets `ullm_session`): to the page they started from. \
+        Otherwise to `/login?sso_error=` `denied`, `expired`, `no_account` or `failed`")))]
+pub async fn sso_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<SsoReturn>,
+) -> Response {
+    let secure = state.cookie_secure;
+    let Some(sso) = &state.sso else {
+        return sso_failed(secure, "failed");
+    };
+    if q.error.is_some() {
+        return sso_failed(secure, "denied");
+    }
+    // The reply must belong to an attempt started in this browser (stops forged sign-ins)
+    let Some(attempt) =
+        Attempt::from_headers(&headers).filter(|a| q.state.as_deref() == Some(a.state.as_str()))
+    else {
+        return sso_failed(secure, "expired");
+    };
+    let Some(code) = q.code else {
+        return sso_failed(secure, "failed");
+    };
+    let email = match sso.finish(&code, &attempt).await {
+        Ok(email) => email,
+        Err(e) => {
+            tracing::warn!("SSO sign-in failed: {e}");
+            return sso_failed(secure, "failed");
+        }
+    };
+    match sso_session(&state, &email).await {
+        Ok(Some(token)) => (
+            AppendHeaders([
+                (header::SET_COOKIE, session::cookie(&token, secure)),
+                (header::SET_COOKIE, sso::clear_cookie(secure)),
+            ]),
+            Redirect::to(&attempt.next),
+        )
+            .into_response(),
+        Ok(None) => sso_failed(secure, "no_account"),
+        Err(e) => {
+            tracing::warn!("SSO sign-in failed: {e:?}");
+            sso_failed(secure, "failed")
+        }
+    }
+}
+
+/// A session for the active user with this email (audited either way); `None` if there's none
+async fn sso_session(state: &AppState, email: &str) -> AppResult<Option<String>> {
+    let id: Option<i32> =
+        sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = $1 AND is_active")
+            .bind(email)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some(id) = id else {
+        let target = format!("email:{}", email.chars().take(254).collect::<String>());
+        let details = json!({ "reason": "no_active_account", "method": "sso" });
+        audit::record_as(&state.db, "anonymous", "auth.login_failed", target, details).await;
+        return Ok(None);
+    };
+    let me = format!("user:{id}");
+    audit::record_as(
+        &state.db,
+        &me,
+        "auth.login",
+        me.clone(),
+        json!({ "method": "sso" }),
+    )
+    .await;
+    session::create(&state.db, id).await.map(Some)
+}
+
+/// Back to the sign-in page with a reason it can explain
+fn sso_failed(secure: bool, reason: &str) -> Response {
+    (
+        AppendHeaders([(header::SET_COOKIE, sso::clear_cookie(secure))]),
+        Redirect::to(&format!("/login?sso_error={reason}")),
+    )
+        .into_response()
 }
 
 /// Sign out (ends this session)
@@ -160,4 +283,103 @@ pub async fn change_password(
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use axum::http::header::LOCATION;
+    use ullm_core::crypto::SecretBox;
+
+    use super::*;
+    use crate::auth::{LoginLimiter, sso::Sso};
+
+    /// No database: every path here ends before a user lookup
+    fn state(sso: Option<Sso>) -> AppState {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(100))
+            .connect_lazy("postgres://localhost:1/none")
+            .unwrap();
+        AppState {
+            db,
+            cookie_secure: true,
+            master_key_hash: None,
+            login_limiter: Arc::new(LoginLimiter::new(None)),
+            secrets: Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap()),
+            sso: sso.map(Arc::new),
+        }
+    }
+
+    fn sent_to(r: Response) -> (u16, String) {
+        (
+            r.status().as_u16(),
+            r.headers()[LOCATION].to_str().unwrap().to_string(),
+        )
+    }
+
+    fn reply(code: &str, state: &str, error: Option<&str>) -> Query<SsoReturn> {
+        Query(SsoReturn {
+            code: Some(code.into()),
+            state: Some(state.into()),
+            error: error.map(Into::into),
+        })
+    }
+
+    #[tokio::test]
+    async fn sso_refuses_replies_it_didnt_ask_for() {
+        // The provider is unreachable: anything that gets as far as calling it fails
+        let unreachable = || {
+            Sso::new(
+                "http://127.0.0.1:1".into(),
+                "client".into(),
+                "secret".into(),
+                "https://app.test/api/v1/auth/sso/callback".into(),
+            )
+        };
+        let on = state(Some(unreachable()));
+        let attempt = |s: &str| {
+            let mut h = HeaderMap::new();
+            // state `s`, then nonce, verifier and next ("/" in base64url)
+            h.insert(
+                header::COOKIE,
+                format!("ullm_sso={s}.n.v.Lw").parse().unwrap(),
+            );
+            h
+        };
+        let back = |reason: &str| (303, format!("/login?sso_error={reason}"));
+
+        // No attempt in this browser, or another one's: a forged or stale reply
+        let r = sso_callback(State(on.clone()), HeaderMap::new(), reply("c", "s1", None)).await;
+        assert_eq!(sent_to(r), back("expired"));
+        let r = sso_callback(State(on.clone()), attempt("s2"), reply("c", "s1", None)).await;
+        assert_eq!(sent_to(r), back("expired"));
+        // Cancelled at the provider
+        let r = sso_callback(
+            State(on.clone()),
+            attempt("s1"),
+            reply("c", "s1", Some("access_denied")),
+        )
+        .await;
+        assert_eq!(sent_to(r), back("denied"));
+        // Matches, but the code can't be redeemed
+        let r = sso_callback(State(on.clone()), attempt("s1"), reply("c", "s1", None)).await;
+        let cleared = r.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(sent_to(r), back("failed"));
+        assert!(
+            cleared.starts_with("ullm_sso=;"),
+            "the attempt is forgotten: {cleared}"
+        );
+
+        let r = sso_login(State(on), Query(SsoStart { next: None })).await;
+        assert_eq!(sent_to(r), back("unavailable"));
+
+        let off = state(None);
+        assert!(!sso_status(State(off.clone())).await.enabled);
+        let r = sso_callback(State(off), attempt("s1"), reply("c", "s1", None)).await;
+        assert_eq!(sent_to(r), back("failed"));
+    }
 }

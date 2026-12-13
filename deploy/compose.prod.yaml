@@ -53,6 +53,12 @@ services:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       # Delete request logs older than this many days (hourly); unset = keep forever
       REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-}
+      # Single sign-on (OIDC): set /unified-llm/SSO_ISSUER, SSO_CLIENT_ID and the SecureString
+      # SSO_CLIENT_SECRET; unset = off. Register https://<APP_DOMAIN>/api/v1/auth/sso/callback.
+      SSO_ISSUER: ${SSO_ISSUER:-}
+      SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      SSO_REDIRECT_URL: ${SSO_REDIRECT_URL:-https://${APP_DOMAIN}/api/v1/auth/sso/callback}
       RUST_LOG: info
     depends_on:
       db:

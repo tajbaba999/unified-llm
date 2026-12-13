@@ -4,7 +4,7 @@ use axum::extract::FromRef;
 use sqlx::PgPool;
 use ullm_core::crypto::SecretBox;
 
-use crate::auth::LoginLimiter;
+use crate::auth::{LoginLimiter, sso::Sso};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -15,6 +15,8 @@ pub struct AppState {
     pub master_key_hash: Option<String>,
     pub login_limiter: Arc<LoginLimiter>,
     pub secrets: Arc<SecretBox>,
+    /// Single sign-on, when `SSO_ISSUER` is set
+    pub sso: Option<Arc<Sso>>,
 }
 
 /// Lets handlers keep taking `State<PgPool>`.

@@ -25,6 +25,15 @@ export function useMe() {
   });
 }
 
+/** Whether single sign-on is set up (the sign-in page enables its button). */
+export function useSsoStatus() {
+  return useQuery({
+    queryKey: ["auth", "sso"] as const,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/auth/sso", { signal })),
+    staleTime: Infinity,
+  });
+}
+
 export function useLogin() {
   const queryClient = useQueryClient();
   return useMutation({

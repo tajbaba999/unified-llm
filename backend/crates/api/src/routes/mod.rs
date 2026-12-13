@@ -29,6 +29,7 @@ use crate::{auth::session, state::AppState};
     info(title = "Unified LLM API", version = "1.0.0"),
     paths(root, health,
         auth::login, auth::logout, auth::me, auth::change_password,
+        auth::sso_status, auth::sso_login, auth::sso_callback,
         users::list_users, users::create_user, users::update_user,
         teams::list_teams, teams::create_team, teams::update_team,
         teams::list_members, teams::add_member, teams::remove_member,
@@ -98,6 +99,9 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route("/health", get(health))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/sso", get(auth::sso_status))
+        .route("/auth/sso/login", get(auth::sso_login))
+        .route("/auth/sso/callback", get(auth::sso_callback))
         .route("/auth/me", get(auth::me))
         .route("/auth/change-password", post(auth::change_password))
         .route("/users", get(users::list_users).post(users::create_user))

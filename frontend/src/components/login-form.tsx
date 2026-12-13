@@ -1,12 +1,12 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
-import { useRouter } from "next/navigation"
+import { Suspense, useState, type FormEvent } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { KeyRound } from "lucide-react"
 import { cn } from "cn"
 
 import { ApiError, errorMessage } from "@/api/client"
-import { useLogin } from "@/api/queries/auth"
+import { useLogin, useSsoStatus } from "@/api/queries/auth"
 
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -18,6 +18,7 @@ export function LoginForm({
 }: React.ComponentProps<"div">) {
   const router = useRouter()
   const login = useLogin()
+  const sso = useSsoStatus()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
 
@@ -30,6 +31,12 @@ export function LoginForm({
           router.replace(safeNext(new URLSearchParams(window.location.search).get("next"))),
       },
     )
+  }
+
+  function continueWithSso() {
+    const next = safeNext(new URLSearchParams(window.location.search).get("next"))
+    // A full page load: the identity provider's sign-in page lives on another site
+    window.location.assign(`/api/v1/auth/sso/login?next=${encodeURIComponent(next)}`)
   }
 
   return (
@@ -102,17 +109,46 @@ export function LoginForm({
             OR
             <span className="flex-1 border-t border-dashed border-muted-foreground/40" />
           </div>
-          {/* Disabled until the backend supports SSO */}
-          <Button type="button" disabled className="h-10 w-full">
+          {/* Disabled until an admin sets up single sign-on (SSO_ISSUER on the API) */}
+          <Button
+            type="button"
+            className="h-10 w-full"
+            disabled={!sso.data?.enabled}
+            title={sso.data?.enabled ? undefined : "Single sign-on isn't set up"}
+            onClick={continueWithSso}
+          >
             <KeyRound />
             Continue with SSO
           </Button>
+          {/* Reads the URL, so it renders in the browser; the rest of the page is prerendered */}
+          <Suspense fallback={null}>
+            <SsoError />
+          </Suspense>
         </FieldGroup>
       </form>
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have access? Contact your administrator.
       </p>
     </div>
+  )
+}
+
+const ssoErrors: Record<string, string> = {
+  denied: "Sign-in was cancelled.",
+  expired: "That sign-in expired or was started in another browser. Please try again.",
+  no_account: "You don't have access yet. Ask your administrator to add you.",
+  unavailable: "Single sign-on isn't available right now. Please try again later.",
+  failed: "Single sign-on didn't work. Try again, or ask your administrator.",
+}
+
+/** Why the last single sign-on didn't work, from `?sso_error=` (set by the API). */
+function SsoError() {
+  const reason = useSearchParams().get("sso_error")
+  if (!reason) return null
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {ssoErrors[reason] ?? ssoErrors.failed}
+    </p>
   )
 }
 

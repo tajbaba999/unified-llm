@@ -1,6 +1,7 @@
 pub mod password;
 pub mod principal;
 pub mod session;
+pub mod sso;
 
 use std::{
     collections::HashMap,
