@@ -95,6 +95,11 @@ pub struct Event<'a> {
     pub streaming: bool,
     pub end_user: Option<&'a str>,
     pub tags: &'a [String],
+    /// The API called, the request and reply (`null` when not kept), and what went wrong
+    pub api: &'a str,
+    pub request: &'a Value,
+    pub response: &'a Value,
+    pub error: Option<&'a str>,
 }
 
 pub fn record(db: PgPool, e: Event<'_>) {
@@ -109,14 +114,19 @@ pub fn record(db: PgPool, e: Event<'_>) {
     let latency = e.latency_ms as i64;
     let end_user = e.end_user.map(str::to_string);
     let tags = e.tags.to_vec();
+    let api = (!e.api.is_empty()).then(|| e.api.to_string());
+    let json = |v: &Value| (!v.is_null()).then(|| sqlx::types::Json(v.clone()));
+    let (request, response) = (json(e.request), json(e.response));
+    let error = e.error.map(str::to_string);
 
     tokio::spawn(async move {
         let result = sqlx::query(
             "INSERT INTO request_events
                  (key_id, user_id, team_id, model, provider, status, status_code,
                   prompt_tokens, completion_tokens, cost_usd, latency_ms, streaming,
-                  end_user, tags)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                  end_user, tags, api, request, response, error)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     $15, $16, $17, $18)",
         )
         .bind(key_id)
         .bind(user_id)
@@ -132,6 +142,10 @@ pub fn record(db: PgPool, e: Event<'_>) {
         .bind(streaming)
         .bind(end_user)
         .bind(tags)
+        .bind(api)
+        .bind(request)
+        .bind(response)
+        .bind(error)
         .execute(&db)
         .await;
         if let Err(e) = result {

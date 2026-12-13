@@ -21,6 +21,11 @@ export function formatTimestamp(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+/** "850 ms" or "1.4 s" */
+export function formatLatency(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
+}
+
 export function formatDate(iso: string | null | undefined, empty = "—"): string {
   return iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : empty;
 }

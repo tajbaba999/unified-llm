@@ -544,10 +544,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Request log, newest first: one row per request through the gateway, without prompts or
-         *     replies. With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+         * Request log, newest first: one row per request through the gateway (prompts and replies are
+         *     in each request's details). With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
          */
         get: operations["logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage/logs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One request with its prompt and reply. Scoped like the log: someone else's is a 404. */
+        get: operations["log_detail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1045,6 +1062,19 @@ export interface components {
              * @description USD per 1M output tokens
              */
             output_cost_per_mtok?: number | null;
+        };
+        /** @description One request with what it asked and got back */
+        LogDetail: components["schemas"]["LogEntry"] & {
+            /** @description The API called, e.g. `chat/completions` */
+            api?: string | null;
+            /** @description What went wrong, for failed requests */
+            error?: string | null;
+            /**
+             * @description As the provider got it, after guardrail masking. Null when not kept: `LOG_MESSAGES=false`,
+             *     blocked by a guardrail, or from before prompts were kept.
+             */
+            request?: unknown;
+            response?: unknown;
         };
         /** @description One request. Names are null when the key, user or team was deleted (or for the master key). */
         LogEntry: {
@@ -2626,6 +2656,42 @@ export interface operations {
             };
             /** @description Needs `usage:read:own` */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    log_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogDetail"];
+                };
+            };
+            /** @description Needs `usage:read:own` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such request, or not yours */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
