@@ -45,6 +45,7 @@ const verbs: Record<string, string> = {
   delete: "Deleted",
   block: "Blocked",
   unblock: "Unblocked",
+  regenerate: "Regenerated",
   member_add: "Added a member to",
   member_remove: "Removed a member from",
 };

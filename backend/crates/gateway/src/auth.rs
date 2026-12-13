@@ -98,7 +98,8 @@ const KEY_QUERY: &str = "
     FROM api_keys k
     LEFT JOIN users u ON u.id = k.user_id
     LEFT JOIN teams t ON t.id = k.team_id
-    WHERE k.key_hash = $1";
+    WHERE k.key_hash = $1
+       OR (k.previous_key_hash = $1 AND k.previous_key_expires_at > now())";
 
 impl KeyRow {
     fn check(&self) -> Result<(), LlmError> {
