@@ -311,4 +311,55 @@ mod tests {
         // The key can't escape its team's list
         assert!(!ctx(&["*"], &["openai/*"]).allows_model("anthropic/claude-x"));
     }
+
+    /// A team member's key: an active InternalUser on a team, with the budgets we pass in.
+    fn member_key(
+        user_spend: f64,
+        user_max: Option<f64>,
+        team_spend: f64,
+        team_max: Option<f64>,
+    ) -> KeyRow {
+        KeyRow {
+            id: 1,
+            user_id: Some(1),
+            team_id: Some(1),
+            models: vec![],
+            expires_at: None,
+            blocked: false,
+            key_max_budget: None,
+            key_spend: 0.0,
+            rpm_limit: None,
+            tpm_limit: None,
+            role: Some(Role::InternalUser),
+            user_active: Some(true),
+            user_max_budget: user_max,
+            user_spend: Some(user_spend),
+            team_models: None,
+            team_blocked: Some(false),
+            team_max_budget: team_max,
+            team_spend: Some(team_spend),
+            team_rpm_limit: None,
+            team_tpm_limit: None,
+            max_parallel_requests: None,
+            model_max_budget: Json(HashMap::new()),
+            model_spend: Json(HashMap::new()),
+            guardrails: vec![],
+            team_guardrails: None,
+        }
+    }
+
+    #[test]
+    fn team_pool_and_per_user_cap_apply_together() {
+        // Team shares a $100 pool; this member is also capped at $20 of their own.
+        let key =
+            |user_spend, team_spend| member_key(user_spend, Some(20.0), team_spend, Some(100.0));
+        // Both have room left -> allowed
+        assert!(key(5.0, 50.0).check().is_ok());
+        // Member used up their own $20 while the team pool still has room -> only they're blocked
+        let err = key(20.0, 50.0).check().unwrap_err();
+        assert!(err.message.contains("user"), "{}", err.message);
+        // Team pool is used up even though this member spent little -> blocked too
+        let err = key(5.0, 100.0).check().unwrap_err();
+        assert!(err.message.contains("team"), "{}", err.message);
+    }
 }

@@ -166,6 +166,10 @@ pub struct TeamMember {
     pub name: String,
     pub email: String,
     pub role: TeamRole,
+    /// The member's own spend and cap (a user budget applies across all their teams and keys)
+    pub max_budget: Option<f64>,
+    pub spend: f64,
+    pub budget_reset_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize, ToSchema)]

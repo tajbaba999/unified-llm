@@ -147,7 +147,8 @@ pub async fn list_members(
         return Err(AppError::Forbidden);
     }
     let members = sqlx::query_as::<_, TeamMember>(
-        "SELECT u.id AS user_id, u.name, u.email, m.role
+        "SELECT u.id AS user_id, u.name, u.email, m.role,
+                u.max_budget, u.spend, u.budget_reset_at
          FROM team_members m JOIN users u ON u.id = m.user_id
          WHERE m.team_id = $1 ORDER BY u.name",
     )

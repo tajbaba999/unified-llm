@@ -367,6 +367,7 @@ function MembersDialog({ team }: { team: Team }) {
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Spend</TableHead>
                 <TableHead className="w-0" />
               </TableRow>
             </TableHeader>
@@ -404,6 +405,9 @@ function MembersDialog({ team }: { team: Team }) {
                         ))}
                       </SelectContent>
                     </Select>
+                  </TableCell>
+                  <TableCell>
+                    <SpendBudget spend={m.spend} max={m.max_budget} resetAt={m.budget_reset_at} />
                   </TableCell>
                   <TableCell>
                     <Button

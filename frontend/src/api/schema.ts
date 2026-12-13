@@ -1375,9 +1375,18 @@ export interface components {
             tpm_limit?: number | null;
         };
         TeamMember: {
+            /** Format: date-time */
+            budget_reset_at?: string | null;
             email: string;
+            /**
+             * Format: double
+             * @description The member's own spend and cap (a user budget applies across all their teams and keys)
+             */
+            max_budget?: number | null;
             name: string;
             role: components["schemas"]["TeamRole"];
+            /** Format: double */
+            spend: number;
             /** Format: int32 */
             user_id: number;
         };
