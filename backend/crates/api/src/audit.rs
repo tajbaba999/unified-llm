@@ -12,14 +12,13 @@ pub async fn record(db: &PgPool, p: &Principal, action: &str, target: String, de
 
 /// For when nobody is signed in yet, e.g. sign-ins
 pub async fn record_as(db: &PgPool, actor: &str, action: &str, target: String, details: Value) {
-    // Sent as text and cast, so sqlx doesn't need its `json` feature
     let result = sqlx::query(
-        "INSERT INTO audit_log (actor, action, target, details) VALUES ($1, $2, $3, $4::jsonb)",
+        "INSERT INTO audit_log (actor, action, target, details) VALUES ($1, $2, $3, $4)",
     )
     .bind(actor)
     .bind(action)
     .bind(target)
-    .bind(details.to_string())
+    .bind(sqlx::types::Json(details))
     .execute(db)
     .await;
     if let Err(e) = result {

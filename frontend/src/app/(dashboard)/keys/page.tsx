@@ -32,7 +32,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -50,7 +50,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate, formatDateTime, optionalNumber, splitList } from "@/lib/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatModelBudgets,
+  formatMoney,
+  optionalNumber,
+  parseModelBudgets,
+  splitList,
+} from "@/lib/format";
 import { useCan, useCanAny } from "@/lib/permissions";
 
 export default function KeysPage() {
@@ -170,9 +178,15 @@ function Keys() {
                   </TableCell>
                   <TableCell>
                     <SpendBudget spend={key.spend} max={key.max_budget} resetAt={key.budget_reset_at} />
+                    <ModelBudgets apiKey={key} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {(key.rpm_limit ?? "—") + " / " + (key.tpm_limit ?? "—")}
+                    {key.max_parallel_requests != null && (
+                      <div className="text-xs text-muted-foreground">
+                        {key.max_parallel_requests} at once
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>{formatDate(key.expires_at, "Never")}</TableCell>
                   <TableCell>
@@ -227,6 +241,8 @@ function CreateKeyDialog() {
   const [rpm, setRpm] = useState("");
   const [tpm, setTpm] = useState("");
   const [days, setDays] = useState("");
+  const [parallel, setParallel] = useState("");
+  const [modelBudgets, setModelBudgets] = useState("");
 
   const teamItems = [
     { value: 0, label: "Personal (no team)" },
@@ -245,6 +261,8 @@ function CreateKeyDialog() {
     setRpm("");
     setTpm("");
     setDays("");
+    setParallel("");
+    setModelBudgets("");
     create.reset();
   }
 
@@ -273,6 +291,14 @@ function CreateKeyDialog() {
     if (t != null) body.tpm_limit = t;
     const d = optionalNumber(days);
     if (d != null) body.expires_in_days = d;
+    const p = optionalNumber(parallel);
+    if (p != null) body.max_parallel_requests = p;
+    const mb = parseModelBudgets(modelBudgets);
+    if (!mb) {
+      toast.error(MODEL_BUDGETS_HINT);
+      return;
+    }
+    if (Object.keys(mb).length) body.model_max_budget = mb;
     create.mutate(body);
   }
 
@@ -372,6 +398,7 @@ function CreateKeyDialog() {
                   onChange={(e) => setModels(e.target.value)}
                 />
               </Field>
+              <ModelBudgetsField id="key-model-budgets" value={modelBudgets} onChange={setModelBudgets} />
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <Field>
                   <FieldLabel htmlFor="key-budget">Budget $</FieldLabel>
@@ -420,6 +447,17 @@ function CreateKeyDialog() {
                     onChange={(e) => setDays(e.target.value)}
                   />
                 </Field>
+                <Field>
+                  <FieldLabel htmlFor="key-parallel">Max at once</FieldLabel>
+                  <Input
+                    id="key-parallel"
+                    type="number"
+                    min="1"
+                    placeholder="none"
+                    value={parallel}
+                    onChange={(e) => setParallel(e.target.value)}
+                  />
+                </Field>
               </div>
               {create.error && (
                 <p role="alert" className="text-sm text-destructive">
@@ -447,6 +485,8 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
   const [period, setPeriod] = useState(apiKey.budget_duration ?? "");
   const [rpm, setRpm] = useState(apiKey.rpm_limit?.toString() ?? "");
   const [tpm, setTpm] = useState(apiKey.tpm_limit?.toString() ?? "");
+  const [parallel, setParallel] = useState(apiKey.max_parallel_requests?.toString() ?? "");
+  const [modelBudgets, setModelBudgets] = useState(formatModelBudgets(apiKey.model_max_budget));
   const update = useUpdateKey();
 
   function onOpenChange(next: boolean) {
@@ -458,12 +498,19 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
       setPeriod(apiKey.budget_duration ?? "");
       setRpm(apiKey.rpm_limit?.toString() ?? "");
       setTpm(apiKey.tpm_limit?.toString() ?? "");
+      setParallel(apiKey.max_parallel_requests?.toString() ?? "");
+      setModelBudgets(formatModelBudgets(apiKey.model_max_budget));
       update.reset();
     }
   }
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const mb = parseModelBudgets(modelBudgets);
+    if (!mb) {
+      toast.error(MODEL_BUDGETS_HINT);
+      return;
+    }
     update.mutate(
       {
         id: apiKey.id,
@@ -473,6 +520,8 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
         budget_duration: period,
         rpm_limit: optionalNumber(rpm),
         tpm_limit: optionalNumber(tpm),
+        max_parallel_requests: optionalNumber(parallel),
+        model_max_budget: mb,
       },
       {
         onSuccess: () => {
@@ -512,6 +561,11 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
                 onChange={(e) => setModels(e.target.value)}
               />
             </Field>
+            <ModelBudgetsField
+              id="edit-key-model-budgets"
+              value={modelBudgets}
+              onChange={setModelBudgets}
+            />
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="edit-key-budget">Budget $</FieldLabel>
@@ -546,6 +600,17 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
                   placeholder="none"
                   value={tpm}
                   onChange={(e) => setTpm(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-key-parallel">Max at once</FieldLabel>
+                <Input
+                  id="edit-key-parallel"
+                  type="number"
+                  min="1"
+                  placeholder="none"
+                  value={parallel}
+                  onChange={(e) => setParallel(e.target.value)}
                 />
               </Field>
             </div>
@@ -745,5 +810,52 @@ function RegenerateKeyDialog({ apiKey }: { apiKey: ApiKey }) {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+const MODEL_BUDGETS_HINT = "Per-model budgets: use model=amount, e.g. openai/gpt-4o=5";
+
+function ModelBudgetsField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>Per-model budgets $</FieldLabel>
+      <Input
+        id={id}
+        className="font-mono"
+        placeholder="openai/gpt-4o=5, anthropic/claude-sonnet=20"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <FieldDescription>
+        Caps on top of the key&apos;s budget, reset with it. Blank = none.
+      </FieldDescription>
+    </Field>
+  );
+}
+
+/** Each per-model budget under the key's own, with what that model has spent */
+function ModelBudgets({ apiKey }: { apiKey: ApiKey }) {
+  const budgets = Object.entries(apiKey.model_max_budget);
+  if (budgets.length === 0) return null;
+  return (
+    <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+      {budgets.map(([model, max]) => {
+        const spent = apiKey.model_spend[model] ?? 0;
+        return (
+          <li key={model} className={spent >= max ? "text-destructive" : undefined}>
+            {model}: {formatMoney(spent)} of {formatMoney(max)}
+            {spent >= max && " · used up"}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

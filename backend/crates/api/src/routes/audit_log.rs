@@ -3,9 +3,9 @@ use axum::{
     extract::{Query, State},
 };
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgPool, types};
 use ullm_core::{error::AppResult, permissions::Permission};
 use utoipa::ToSchema;
 
@@ -36,16 +36,8 @@ pub struct AuditEntry {
     pub target: String,
     pub target_name: Option<String>,
     /// The request's fields as recorded; null means the field wasn't sent
-    #[serde(serialize_with = "as_json")]
     #[schema(value_type = Object)]
-    pub details: String,
-}
-
-/// JSONB is read as text (sqlx's `json` feature is off) and sent as the JSON it is
-fn as_json<S: Serializer>(text: &str, s: S) -> Result<S::Ok, S::Error> {
-    serde_json::from_str::<Value>(text)
-        .map_err(serde::ser::Error::custom)?
-        .serialize(s)
+    pub details: types::Json<Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,7 +61,7 @@ pub async fn list(
 
     // One extra row tells whether there's a next page
     let mut items = sqlx::query_as::<_, AuditEntry>(
-        "SELECT a.id, a.created_at, a.actor, a.action, a.target, a.details::text AS details,
+        "SELECT a.id, a.created_at, a.actor, a.action, a.target, a.details,
                 u.email AS actor_email,
                 CASE t.kind
                     WHEN 'key' THEN (SELECT name FROM api_keys WHERE id = t.id)
@@ -122,7 +114,7 @@ mod tests {
             action: "key.create".into(),
             target: "key:1".into(),
             target_name: None,
-            details: r#"{"prefix":"sk-ab","team_id":null}"#.into(),
+            details: types::Json(json!({ "prefix": "sk-ab", "team_id": null })),
         };
         let out = serde_json::to_value(&entry).unwrap();
         assert_eq!(

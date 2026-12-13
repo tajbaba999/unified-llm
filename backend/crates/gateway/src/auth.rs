@@ -1,16 +1,19 @@
+use std::{collections::HashMap, sync::Arc};
+
 use axum::{
     extract::FromRequestParts,
     http::{header, request::Parts},
 };
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use ullm_core::{
     permissions::{Permission, Role},
     tokens::sha256_hex,
 };
 
-use crate::{GatewayState, error::LlmError};
+use crate::{GatewayState, error::LlmError, limits::InFlight};
 
+#[derive(Default)]
 pub struct KeyContext {
     pub key_id: Option<i64>,
     pub user_id: Option<i32>,
@@ -20,19 +23,17 @@ pub struct KeyContext {
     /// The request's end user and tags (see `events::attribution`), set by the handler
     pub end_user: Option<String>,
     pub tags: Vec<String>,
+    /// Budgets per model on the key, and what each model has spent this budget period
+    model_max_budget: HashMap<String, f64>,
+    model_spend: HashMap<String, f64>,
+    /// This request's slot under the key's `max_parallel_requests`; freed when the last
+    /// holder drops it (the recorder, for a stream that outlives the handler)
+    pub in_flight: Option<Arc<InFlight>>,
 }
 
 impl KeyContext {
     fn master() -> Self {
-        Self {
-            key_id: None,
-            user_id: None,
-            team_id: None,
-            key_models: vec![],
-            team_models: vec![],
-            end_user: None,
-            tags: vec![],
-        }
+        Self::default()
     }
 
     /// Empty list = no restriction. Entries may be exact (`openai/gpt-4o`),
@@ -53,12 +54,17 @@ impl KeyContext {
         allowed(&self.key_models) && allowed(&self.team_models)
     }
 
-    #[allow(dead_code)]
-    pub fn required_model(&self, model: &str) -> Result<(), LlmError> {
-        if self.allows_model(model) {
-            Ok(())
-        } else {
-            Err(LlmError::model_not_allowed(model))
+    /// May this key call `model`: allowed by its lists, and with that model's budget left?
+    pub fn may_use(&self, model: &str) -> Result<(), LlmError> {
+        if !self.allows_model(model) {
+            return Err(LlmError::model_not_allowed(model));
+        }
+        let spend = self.model_spend.get(model).copied().unwrap_or(0.0);
+        match self.model_max_budget.get(model) {
+            Some(&max) if spend >= max => Err(LlmError::budget_exceeded(format!(
+                "This key's budget of ${max:.2} for {model} is used up"
+            ))),
+            _ => Ok(()),
         }
     }
 }
@@ -86,6 +92,9 @@ struct KeyRow {
     team_spend: Option<f64>,
     team_rpm_limit: Option<i32>,
     team_tpm_limit: Option<i32>,
+    max_parallel_requests: Option<i32>,
+    model_max_budget: Json<HashMap<String, f64>>,
+    model_spend: Json<HashMap<String, f64>>,
 }
 
 const KEY_QUERY: &str = "
@@ -94,7 +103,8 @@ const KEY_QUERY: &str = "
            u.role, u.is_active AS user_active, u.max_budget AS user_max_budget, u.spend AS user_spend,
            t.models AS team_models, t.blocked AS team_blocked,
            t.max_budget AS team_max_budget, t.spend AS team_spend,
-           t.rpm_limit AS team_rpm_limit, t.tpm_limit AS team_tpm_limit
+           t.rpm_limit AS team_rpm_limit, t.tpm_limit AS team_tpm_limit,
+           k.max_parallel_requests, k.model_max_budget, k.model_spend
     FROM api_keys k
     LEFT JOIN users u ON u.id = k.user_id
     LEFT JOIN teams t ON t.id = k.team_id
@@ -132,15 +142,17 @@ impl KeyRow {
         within_budget("team", self.team_spend, self.team_max_budget)
     }
 
-    fn into_context(self) -> KeyContext {
+    fn into_context(self, in_flight: Option<InFlight>) -> KeyContext {
         KeyContext {
             key_id: Some(self.id),
             user_id: self.user_id,
             team_id: self.team_id,
             key_models: self.models,
             team_models: self.team_models.unwrap_or_default(),
-            end_user: None,
-            tags: vec![],
+            model_max_budget: self.model_max_budget.0,
+            model_spend: self.model_spend.0,
+            in_flight: in_flight.map(Arc::new),
+            ..KeyContext::default()
         }
     }
 }
@@ -186,6 +198,11 @@ impl FromRequestParts<GatewayState> for KeyContext {
             .ok_or_else(|| LlmError::unauthorized("Invalid API key"))?;
         row.check()?;
 
+        // Taken first: if a rate limit below rejects the request, dropping it frees the slot
+        let in_flight = state
+            .limiter
+            .start(row.id, row.max_parallel_requests)
+            .await?;
         state
             .limiter
             .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)
@@ -201,7 +218,7 @@ impl FromRequestParts<GatewayState> for KeyContext {
                 .await?;
         }
         touch(state.db.clone(), row.id);
-        Ok(row.into_context())
+        Ok(row.into_context(in_flight))
     }
 }
 
@@ -224,13 +241,26 @@ mod tests {
     fn ctx(key: &[&str], team: &[&str]) -> KeyContext {
         KeyContext {
             key_id: Some(1),
-            user_id: None,
-            team_id: None,
             key_models: key.iter().map(|s| s.to_string()).collect(),
             team_models: team.iter().map(|s| s.to_string()).collect(),
-            end_user: None,
-            tags: vec![],
+            ..KeyContext::default()
         }
+    }
+
+    #[test]
+    fn per_model_budgets() {
+        let key = KeyContext {
+            model_max_budget: HashMap::from([("gpt".into(), 5.0), ("claude".into(), 10.0)]),
+            model_spend: HashMap::from([("gpt".into(), 5.0), ("claude".into(), 9.0)]),
+            ..ctx(&[], &[])
+        };
+        assert!(key.may_use("gpt").is_err(), "spent its $5");
+        assert!(key.may_use("claude").is_ok(), "$1 left");
+        assert!(key.may_use("other").is_ok(), "no budget of its own");
+        assert!(
+            ctx(&["claude"], &[]).may_use("gpt").is_err(),
+            "not on the allowlist"
+        );
     }
 
     #[test]
