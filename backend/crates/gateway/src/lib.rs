@@ -1,6 +1,7 @@
 //! The OpenAI-compatible LLM gateway (`/v1/*`).
 //! A server mounts it with [`router`] and adds [`ApiDoc`] to its OpenAPI document.
 
+mod alerts;
 mod auth;
 mod chat;
 mod embeddings;

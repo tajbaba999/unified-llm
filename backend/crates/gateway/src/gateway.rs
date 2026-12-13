@@ -56,6 +56,8 @@ struct Recorder {
     key_id: Option<i64>,
     user_id: Option<i32>,
     team_id: Option<i64>,
+    end_user: Option<String>,
+    tags: Vec<String>,
 }
 
 impl Recorder {
@@ -67,6 +69,8 @@ impl Recorder {
             key_id: key.key_id,
             user_id: key.user_id,
             team_id: key.team_id,
+            end_user: key.end_user.clone(),
+            tags: key.tags.clone(),
         }
     }
 
@@ -128,6 +132,8 @@ impl Recorder {
                 cost_usd: cost,
                 latency_ms,
                 streaming,
+                end_user: self.end_user.as_deref(),
+                tags: &self.tags,
             },
         );
     }

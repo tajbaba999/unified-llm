@@ -1,7 +1,7 @@
 use axum::{body::Bytes, extract::State, response::Response};
 use serde_json::Value;
 
-use crate::{GatewayState, auth::KeyContext, error::LlmError};
+use crate::{GatewayState, auth::KeyContext, error::LlmError, events};
 
 /// Embeddings (OpenAI-compatible)
 ///
@@ -26,14 +26,15 @@ use crate::{GatewayState, auth::KeyContext, error::LlmError};
 )]
 pub async fn embeddings(
     State(state): State<GatewayState>,
-    key: KeyContext,
+    mut key: KeyContext,
     body: Bytes,
 ) -> Result<Response, LlmError> {
     // Parsed here, not with axum's `Json`, so a bad body gets an OpenAI-style error
-    let req: Value = serde_json::from_slice(&body)
+    let mut req: Value = serde_json::from_slice(&body)
         .map_err(|e| LlmError::invalid_request(format!("The body isn't valid JSON: {e}")))?;
     if !req.is_object() {
         return Err(LlmError::invalid_request("The body must be a JSON object"));
     }
+    (key.end_user, key.tags) = events::attribution(&mut req)?;
     state.llm.embeddings(req, &key).await
 }
