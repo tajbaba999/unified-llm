@@ -167,6 +167,8 @@ pub struct ApiKey {
     pub blocked: bool,
     pub last_used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// After a regenerate with a grace period: when the old secret stops working
+    pub previous_key_expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -198,6 +200,12 @@ pub struct UpdateApiKey {
     pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RegenerateApiKey {
+    /// Hours the old secret keeps working (0–168); 0 or absent = it stops at once
+    pub grace_hours: Option<i32>,
 }
 
 #[derive(Serialize, ToSchema)]

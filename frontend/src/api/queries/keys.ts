@@ -29,6 +29,22 @@ export function useCreateKey() {
   });
 }
 
+/** New secret for an existing key; resolves with it, shown only this once. */
+export function useRegenerateKey() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    gcTime: 0, // as with create: don't keep the full key around
+    mutationFn: ({ id, grace_hours }: { id: number; grace_hours: number }) =>
+      unwrap(
+        api.POST("/api/v1/keys/{id}/regenerate", {
+          params: { path: { id } },
+          body: { grace_hours },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keyKeys.all }),
+  });
+}
+
 export function useUpdateKey() {
   const queryClient = useQueryClient();
   return useMutation({

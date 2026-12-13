@@ -33,7 +33,7 @@ use crate::{auth::session, state::AppState};
         teams::list_teams, teams::create_team, teams::update_team,
         teams::list_members, teams::add_member, teams::remove_member,
         keys::list_keys, keys::create_key, keys::update_key, keys::delete_key,
-        keys::block_key, keys::unblock_key,
+        keys::block_key, keys::unblock_key, keys::regenerate_key,
         providers::list_providers, providers::create_provider, providers::update_provider,
         providers::delete_provider,
         llm_models::list_models, llm_models::create_model, llm_models::update_model,
@@ -119,6 +119,7 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         )
         .route("/keys/{id}/block", post(keys::block_key))
         .route("/keys/{id}/unblock", post(keys::unblock_key))
+        .route("/keys/{id}/regenerate", post(keys::regenerate_key))
         .route(
             "/providers",
             get(providers::list_providers).post(providers::create_provider),

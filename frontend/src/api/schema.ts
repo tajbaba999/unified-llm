@@ -176,6 +176,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/keys/{id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a key a new secret, keeping its name, budget, spend, limits and history. The new
+         *     secret is in the response only this once; the old one stops now or after `grace_hours`.
+         */
+        post: operations["regenerate_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/keys/{id}/unblock": {
         parameters: {
             query?: never;
@@ -553,6 +573,11 @@ export interface components {
             max_budget?: number | null;
             models: string[];
             name: string;
+            /**
+             * Format: date-time
+             * @description After a regenerate with a grace period: when the old secret stops working
+             */
+            previous_key_expires_at?: string | null;
             /** Format: int32 */
             rpm_limit?: number | null;
             /** Format: double */
@@ -874,6 +899,13 @@ export interface components {
         };
         /** @enum {string} */
         ProviderKind: "openai_compatible" | "anthropic";
+        RegenerateApiKey: {
+            /**
+             * Format: int32
+             * @description Hours the old secret keeps working (0–168); 0 or absent = it stops at once
+             */
+            grace_hours?: number | null;
+        };
         /** @enum {string} */
         Role: "proxy_admin" | "proxy_admin_viewer" | "internal_user" | "internal_user_viewer";
         Team: {
@@ -1326,6 +1358,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiKey"];
                 };
+            };
+        };
+    };
+    regenerate_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateApiKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description Not allowed to manage this key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

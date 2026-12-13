@@ -9,6 +9,7 @@ import {
   useCreateKey,
   useDeleteKey,
   useKeys,
+  useRegenerateKey,
   useSetKeyBlocked,
   useUpdateKey,
   type ApiKey,
@@ -49,7 +50,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate, optionalNumber, splitList } from "@/lib/format";
+import { formatDate, formatDateTime, optionalNumber, splitList } from "@/lib/format";
 import { useCan, useCanAny } from "@/lib/permissions";
 
 export default function KeysPage() {
@@ -61,6 +62,12 @@ function keyStatus(key: ApiKey): "Active" | "Blocked" | "Expired" {
   if (key.blocked) return "Blocked";
   if (key.expires_at && new Date(key.expires_at) <= new Date()) return "Expired";
   return "Active";
+}
+
+/** When the old secret stops working, while a regenerate's grace period is running */
+function oldSecretUntil(key: ApiKey): string | null {
+  const until = key.previous_key_expires_at;
+  return until && new Date(until) > new Date() ? until : null;
 }
 
 function Keys() {
@@ -142,7 +149,14 @@ function Keys() {
               return (
                 <TableRow key={key.id}>
                   <TableCell className="font-medium">{key.name}</TableCell>
-                  <TableCell className="font-mono text-xs">{key.key_prefix}…</TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {key.key_prefix}…
+                    {oldSecretUntil(key) && (
+                      <div className="font-sans text-muted-foreground">
+                        Old secret works until {formatDateTime(oldSecretUntil(key))}
+                      </div>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <div>{ownerLabel(key)}</div>
                     {key.team_id != null && (
@@ -178,6 +192,7 @@ function Keys() {
                     {canManage(key) && (
                       <>
                         <EditKeyDialog apiKey={key} />
+                        <RegenerateKeyDialog apiKey={key} />
                         <BlockKeyButton apiKey={key} />
                         <DeleteKeyButton apiKey={key} />
                       </>
@@ -261,14 +276,6 @@ function CreateKeyDialog() {
     create.mutate(body);
   }
 
-  function copy() {
-    if (!fullKey) return;
-    navigator.clipboard.writeText(fullKey).then(
-      () => toast.success("Key copied to clipboard"),
-      () => toast.error("Couldn't copy. Select the key and copy it manually."),
-    );
-  }
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger render={<Button />}>
@@ -277,29 +284,11 @@ function CreateKeyDialog() {
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         {fullKey ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>Copy your new key</DialogTitle>
-              <DialogDescription>
-                This is the only time it&apos;s shown. Store it somewhere safe.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex gap-2">
-              <Input
-                readOnly
-                value={fullKey}
-                aria-label="New API key"
-                className="font-mono text-xs"
-                onFocus={(e) => e.currentTarget.select()}
-              />
-              <Button variant="outline" size="icon" onClick={copy} aria-label="Copy key">
-                <Copy />
-              </Button>
-            </div>
-            <DialogFooter>
-              <DialogClose render={<Button />}>Done</DialogClose>
-            </DialogFooter>
-          </>
+          <NewKeySecret
+            fullKey={fullKey}
+            title="Copy your new key"
+            note="Store it somewhere safe."
+          />
         ) : (
           <form onSubmit={onSubmit}>
             <FieldGroup>
@@ -636,6 +625,124 @@ function DeleteKeyButton({ apiKey }: { apiKey: ApiKey }) {
             Delete key
           </Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The full key, shown once after create or regenerate: the server keeps only its hash. */
+function NewKeySecret({ fullKey, title, note }: { fullKey: string; title: string; note: string }) {
+  function copy() {
+    navigator.clipboard.writeText(fullKey).then(
+      () => toast.success("Key copied to clipboard"),
+      () => toast.error("Couldn't copy. Select the key and copy it manually."),
+    );
+  }
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>This is the only time it&apos;s shown. {note}</DialogDescription>
+      </DialogHeader>
+      <div className="flex gap-2">
+        <Input
+          readOnly
+          value={fullKey}
+          aria-label="New API key"
+          className="font-mono text-xs"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <Button variant="outline" size="icon" onClick={copy} aria-label="Copy key">
+          <Copy />
+        </Button>
+      </div>
+      <DialogFooter>
+        <DialogClose render={<Button />}>Done</DialogClose>
+      </DialogFooter>
+    </>
+  );
+}
+
+const graceItems = [
+  { value: 0, label: "Immediately" },
+  { value: 1, label: "In 1 hour" },
+  { value: 24, label: "In 24 hours" },
+  { value: 72, label: "In 3 days" },
+];
+
+function RegenerateKeyDialog({ apiKey }: { apiKey: ApiKey }) {
+  const [open, setOpen] = useState(false);
+  const [grace, setGrace] = useState(0);
+  const regen = useRegenerateKey();
+  const result = regen.data; // only ever in this response
+
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      setGrace(0);
+      regen.reset();
+    }
+  }
+
+  const until = result?.api_key.previous_key_expires_at;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" />}>Regenerate</DialogTrigger>
+      <DialogContent className="sm:max-w-lg">
+        {result ? (
+          <NewKeySecret
+            fullKey={result.key}
+            title="Copy the new secret"
+            note={
+              until
+                ? `Put it wherever “${apiKey.name}” is used before ${formatDateTime(until)}, when the old secret stops working.`
+                : `Put it wherever “${apiKey.name}” is used: the old secret no longer works.`
+            }
+          />
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Regenerate “{apiKey.name}”?</DialogTitle>
+              <DialogDescription>
+                It gets a new secret to use in place of the old one. Its budget, spend, limits
+                and history stay as they are.
+              </DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor={`grace-${apiKey.id}`}>Old secret stops working</FieldLabel>
+              <Select
+                items={graceItems}
+                value={grace}
+                onValueChange={(v) => setGrace((v as number | null) ?? 0)}
+              >
+                <SelectTrigger id={`grace-${apiKey.id}`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {graceItems.map((g) => (
+                    <SelectItem key={g.value} value={g.value}>
+                      {g.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button
+                disabled={regen.isPending}
+                onClick={() =>
+                  regen.mutate(
+                    { id: apiKey.id, grace_hours: grace },
+                    { onError: (error) => toast.error(errorMessage(error)) },
+                  )
+                }
+              >
+                Regenerate key
+              </Button>
+            </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
