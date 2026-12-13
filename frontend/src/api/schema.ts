@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit log, newest first: every change made through the admin API, and who made it. */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/change-password": {
         parameters: {
             query?: never;
@@ -547,6 +564,31 @@ export interface components {
             /** Format: int32 */
             user_id?: number | null;
         };
+        /** @description One change. Names are looked up now, so they're null for anything since deleted. */
+        AuditEntry: {
+            /** @description e.g. "key.create", "team.member_add" */
+            action: string;
+            /** @description "user:<id>" or "master_key" */
+            actor: string;
+            actor_email?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The request's fields as recorded; null means the field wasn't sent */
+            details: Record<string, never>;
+            /** Format: int64 */
+            id: number;
+            /** @description e.g. "key:12" */
+            target: string;
+            target_name?: string | null;
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEntry"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page; null when there are no more
+             */
+            next_before?: number | null;
+        };
         ChangePassword: {
             current_password: string;
             /** @description At least 12 characters */
@@ -810,7 +852,7 @@ export interface components {
             role?: components["schemas"]["Role"] | null;
         };
         /** @enum {string} */
-        Permission: "users:read" | "users:write" | "teams:read" | "teams:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:use" | "settings:read" | "settings:write";
+        Permission: "users:read" | "users:write" | "teams:read" | "teams:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:use" | "settings:read" | "settings:write" | "audit:read";
         /** @description The API key is stored encrypted; only its last 4 characters are ever returned. */
         Provider: {
             /**
@@ -998,6 +1040,39 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description Only entries older than this id: the previous page's `next_before` */
+                before?: number;
+                /** @description Page size (1–200, default 50) */
+                limit?: number;
+                /** @description Only changes to one kind of thing: key, team, user, model, deployment or provider */
+                kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Needs `audit:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

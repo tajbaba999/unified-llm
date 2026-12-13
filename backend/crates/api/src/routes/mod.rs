@@ -1,3 +1,4 @@
+mod audit_log;
 mod auth;
 mod keys;
 mod llm_models;
@@ -41,6 +42,7 @@ use crate::{auth::session, state::AppState};
         llm_models::update_deployment, llm_models::delete_deployment,
         usage::analytics,
         usage::logs,
+        audit_log::list,
     ),
     modifiers(&SecuritySchemes),
     tags(
@@ -52,6 +54,7 @@ use crate::{auth::session, state::AppState};
         (name = "providers", description = "Where requests go: OpenAI, Anthropic and compatible servers, with encrypted API keys"),
         (name = "models", description = "The model catalog: names callers use, their provider, fallbacks and prices"),
         (name = "usage", description = "Request and spend analytics from the request log"),
+        (name = "audit", description = "Who changed what through the admin API"),
     )
 )]
 struct ApiDoc;
@@ -141,7 +144,8 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
             patch(llm_models::update_deployment).delete(llm_models::delete_deployment),
         )
         .route("/usage/analytics", get(usage::analytics))
-        .route("/usage/logs", get(usage::logs));
+        .route("/usage/logs", get(usage::logs))
+        .route("/audit", get(audit_log::list));
 
     Router::new()
         .route("/", get(root))

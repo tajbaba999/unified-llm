@@ -9,6 +9,7 @@ import {
   Building2,
   ChartLine,
   ChevronsUpDown,
+  History,
   House,
   KeyRound,
   LockKeyhole,
@@ -65,6 +66,7 @@ const nav: NavItem[] = [
   { title: "Models", href: "/models", icon: Boxes, anyOf: ["settings:read"] },
   { title: "Providers", href: "/providers", icon: Server, anyOf: ["settings:read"] },
   { title: "Settings", href: "/settings", icon: Settings, anyOf: ["settings:read"] },
+  { title: "Audit log", href: "/audit", icon: History, anyOf: ["audit:read"] },
 ];
 
 export function AppSidebar({ me }: { me: Me }) {
