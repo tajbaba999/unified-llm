@@ -361,7 +361,12 @@ mod tests {
             RateLimiter::new(Some(redis.clone())),
             RateLimiter::new(Some(redis)),
         );
-        let key_id = -(unix_secs() as i64); // unused by real keys
+        // Negative, so unused by real keys; unique per run, since a test's last slots stay in
+        // Redis (their release is spawned and the test ends first) until they go stale
+        let key_id = -(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i64);
         let first = a.start(key_id, Some(2)).await.unwrap();
         let _second = b.start(key_id, Some(2)).await.unwrap();
         assert!(

@@ -3,6 +3,7 @@
 
 mod alerts;
 mod auth;
+mod cache;
 mod chat;
 mod embeddings;
 mod error;
@@ -50,14 +51,15 @@ pub struct GatewayState {
 }
 
 impl GatewayState {
-    /// `redis`: share rate-limit counts across instances (see `redis_from_env`); `None` = in memory
+    /// `redis`: shares rate-limit counts across instances and holds the response cache
+    /// (see `redis_from_env`); `None` = limits in memory, no cache
     pub fn new(
         db: PgPool,
         master_key_hash: Option<String>,
         secrets: Arc<SecretBox>,
         redis: Option<redis::aio::ConnectionManager>,
     ) -> Self {
-        let limiter = Arc::new(limits::RateLimiter::new(redis));
+        let limiter = Arc::new(limits::RateLimiter::new(redis.clone()));
         let metrics = Arc::new(Metrics::new());
         Self {
             llm: Arc::new(gateway::Gateway::new(
@@ -65,6 +67,7 @@ impl GatewayState {
                 secrets,
                 limiter.clone(),
                 metrics.clone(),
+                redis,
             )),
             db,
             master_key_hash,

@@ -16,4 +16,5 @@ and the app on http://localhost:3000, both with live reload. Ctrl+C stops both.
 To use your own database (Neon, RDS, Supabase…) instead of the bundled one, set `DATABASE_URL`
 in `backend/.env` and run `make dev-external`.
 
-To run the whole stack in Docker instead: `docker compose --profile local-db up --build`.
+To run the whole stack in Docker instead: `docker compose --profile local-db --profile local-redis up --build`.
+Using your own Redis? Set `REDIS_URL` and leave out `--profile local-redis` (same for the database).
