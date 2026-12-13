@@ -17,6 +17,7 @@ pub use events::spawn_cleanup as spawn_request_log_cleanup;
 pub use limits::redis_from_env;
 mod metrics;
 mod models;
+pub mod playground;
 mod providers;
 mod registry;
 mod spend;

@@ -50,7 +50,7 @@ pub fn record_ids(
     model: &str,
     cost_usd: f64,
 ) {
-    if cost_usd <= 0.0 || key_id.is_none() {
+    if cost_usd <= 0.0 || (key_id.is_none() && user_id.is_none()) {
         return;
     }
     let model = model.to_string();

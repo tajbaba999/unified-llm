@@ -680,13 +680,43 @@ async fn relay(
         );
         Ok(Bytes::new())
     }));
-    let mut out = Response::builder().header("x-ullm-model", d.model.as_str());
+    let mut out = Response::builder();
     if let Some(ct) = content_type {
         out = out.header(header::CONTENT_TYPE, ct);
     }
-    Ok(out
+    let out = out
         .body(Body::from_stream(body))
-        .expect("headers came from a valid response"))
+        .expect("headers came from a valid response");
+    Ok(answered_by(out, d))
+}
+
+/// Says which model and provider answered: after a fallback, not the ones asked for
+fn answered_by(mut r: Response, d: &Deployment) -> Response {
+    for (k, v) in [("x-ullm-model", &d.model), ("x-ullm-provider", &d.provider)] {
+        if let Ok(v) = HeaderValue::from_bytes(v.as_bytes()) {
+            r.headers_mut().insert(k, v);
+        }
+    }
+    r
+}
+
+/// Adds the cost in USD to a reply's OpenAI `usage`, when the deployment has prices
+fn add_cost(reply: &mut Value, in_cost: Option<f64>, out_cost: Option<f64>) -> bool {
+    let Some(u) = reply.get_mut("usage").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    if in_cost.is_none() && out_cost.is_none() {
+        return false;
+    }
+    let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let cost = spend::cost(
+        in_cost,
+        out_cost,
+        n("prompt_tokens"),
+        n("completion_tokens"),
+    );
+    u.insert("cost".into(), json!(cost));
+    true
 }
 
 /// Builds the caller's response and records the request's cost. `d.model` is the model that
@@ -722,7 +752,8 @@ fn respond(
                 false,
                 Ok(output),
             );
-            Json(body).into_response()
+            add_cost(&mut body, d.input_cost_per_mtok, d.output_cost_per_mtok);
+            answered_by(Json(body).into_response(), d)
         }
         Upstream::Stream(resp) => {
             let bytes = Box::pin(resp.bytes_stream());
@@ -757,7 +788,7 @@ fn respond(
                                 if data.trim() == "[DONE]" {
                                     return Some(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
                                 }
-                                let v =
+                                let mut v =
                                     serde_json::from_str::<Value>(data.trim()).unwrap_or_default();
                                 if let Some(h) = &heard
                                     && let Some(t) = export::stream_text(&v)
@@ -772,6 +803,9 @@ fn respond(
                                         v["choices"].as_array().is_some_and(|a| !a.is_empty());
                                     if !has_choices && !client_wants_usage {
                                         return None; // usage-only chunk the caller didn't request
+                                    }
+                                    if add_cost(&mut v, in_cost, out_cost) {
+                                        return Some(Ok(Bytes::from(format!("data: {v}\n\n"))));
                                     }
                                 }
                                 Some(Ok(Bytes::from(format!("data: {data}\n\n"))))
@@ -823,7 +857,10 @@ fn respond(
                                     .unwrap_or_else(|e| e.into_inner())
                                     .convert(&ev)
                                     .into_iter()
-                                    .map(|c| Ok(Bytes::from(format!("data: {c}\n\n"))))
+                                    .map(|mut c| {
+                                        add_cost(&mut c, in_cost, out_cost);
+                                        Ok(Bytes::from(format!("data: {c}\n\n")))
+                                    })
                                     .collect(),
                                 Err(e) => vec![Err(e)],
                             };
@@ -853,12 +890,12 @@ fn respond(
                     Body::from_stream(chunks)
                 }
             };
-            Response::builder()
+            let r = Response::builder()
                 .header(header::CONTENT_TYPE, "text/event-stream")
                 .header(header::CACHE_CONTROL, "no-cache")
-                .header("x-ullm-model", d.model.as_str())
                 .body(body)
-                .expect("static headers are valid")
+                .expect("static headers are valid");
+            answered_by(r, d)
         }
     }
 }
@@ -1014,6 +1051,140 @@ mod relay_tests {
         );
         assert!(body.ends_with("data: [DONE]\n\n"));
         assert_eq!(tokens(&gw, "m-chat", "prompt"), "15");
+    }
+}
+
+#[cfg(test)]
+mod reply_info_tests {
+    use axum::{Router, routing::post};
+
+    use super::*;
+    use crate::providers::bedrock::tests::{chunk, frame};
+
+    const CHAT_SSE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n\
+        data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":100}}\n\n\
+        data: [DONE]\n\n";
+
+    /// The streamed chunk that carries `usage`
+    async fn usage_chunk(r: Response) -> Value {
+        let body = axum::body::to_bytes(r.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec())
+            .unwrap()
+            .split("\n\n")
+            .filter_map(|e| e.strip_prefix("data: "))
+            .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+            .find(|v| !v["usage"].is_null())
+            .expect("no usage chunk")
+    }
+
+    #[tokio::test]
+    async fn replies_say_who_answered_and_what_it_cost() {
+        let app = Router::new()
+            .route("/chat-sse", post(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], CHAT_SSE) }))
+            .route("/aws", post(|| async {
+                let events = [
+                    json!({ "type": "message_start", "message": { "usage": { "input_tokens": 1000, "output_tokens": 1 } } }),
+                    json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "hi" } }),
+                    json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 100 } }),
+                    json!({ "type": "message_stop" }),
+                ];
+                let body: Vec<u8> = events.iter().flat_map(|e| frame(&chunk(e))).collect();
+                ([(header::CONTENT_TYPE, "application/vnd.amazon.eventstream")], body)
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(100))
+            .connect_lazy("postgres://localhost:1/none")
+            .unwrap();
+        let secrets = Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap());
+        let gw = Gateway::new(db, secrets, Arc::default(), Arc::new(Metrics::new()), None);
+        let rec = Recorder::new(&gw, &KeyContext::master());
+        // $2 / $10 per million tokens: 1000 in + 100 out = $0.003
+        let priced = |d: Deployment| Deployment {
+            provider: "azure-east".into(),
+            input_cost_per_mtok: Some(2.0),
+            output_cost_per_mtok: Some(10.0),
+            ..d
+        };
+        let call = |path: &str| Client::new().post(format!("{url}{path}")).send();
+
+        // JSON: who answered in headers, the cost in `usage`
+        let reply = json!({ "choices": [{ "message": { "role": "assistant", "content": "hi" } }],
+                            "usage": { "prompt_tokens": 1000, "completion_tokens": 100 } });
+        let r = respond(
+            &rec,
+            &priced(relay_tests::deployment(&url, "m")),
+            Upstream::Json(reply.clone()),
+            Instant::now(),
+            false,
+        );
+        assert_eq!(
+            (
+                &r.headers()["x-ullm-model"],
+                &r.headers()["x-ullm-provider"]
+            ),
+            (&"m".parse().unwrap(), &"azure-east".parse().unwrap())
+        );
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["usage"]["cost"], 0.003);
+        // No prices set: no cost, rather than a misleading $0
+        let r = respond(
+            &rec,
+            &relay_tests::deployment(&url, "m"),
+            Upstream::Json(reply),
+            Instant::now(),
+            false,
+        );
+        let body: Value = serde_json::from_slice(
+            &axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["usage"].get("cost"), None);
+
+        // Streams: in the usage chunk, for callers who ask for it
+        let upstream = Upstream::Stream(call("/chat-sse").await.unwrap());
+        let r = respond(
+            &rec,
+            &priced(relay_tests::deployment(&url, "m")),
+            upstream,
+            Instant::now(),
+            true,
+        );
+        assert_eq!(r.headers()["x-ullm-provider"], "azure-east");
+        assert_eq!(usage_chunk(r).await["usage"]["cost"], 0.003);
+        // Claude on Bedrock, turned into OpenAI chunks
+        let claude = priced(Deployment {
+            kind: ProviderKind::Bedrock,
+            upstream_model: "us.anthropic.claude-x-v1:0".into(),
+            ..relay_tests::deployment(&url, "m-claude")
+        });
+        let r = respond(
+            &rec,
+            &claude,
+            Upstream::Stream(call("/aws").await.unwrap()),
+            Instant::now(),
+            true,
+        );
+        let usage = usage_chunk(r).await["usage"].clone();
+        assert_eq!(
+            (
+                usage["prompt_tokens"].as_u64(),
+                usage["completion_tokens"].as_u64()
+            ),
+            (Some(1000), Some(100))
+        );
+        assert_eq!(usage["cost"], 0.003);
     }
 }
 

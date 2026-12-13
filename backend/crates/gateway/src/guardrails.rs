@@ -87,7 +87,7 @@ pub(crate) async fn apply(
     state: &GatewayState,
     req: &mut Value,
     key: &KeyContext,
-) -> Result<(), LlmError> {
+) -> Result<Vec<String>, LlmError> {
     let asked = requested(req)?;
     let names = [key.guardrails.as_slice(), &asked].concat();
     // ponytail: one small query per request; cache the table if it ever shows in latency
@@ -103,15 +103,12 @@ pub(crate) async fn apply(
             "There's no guardrail named `{missing}`"
         )));
     }
-    if rows.is_empty() {
-        return Ok(());
-    }
     let guards: Vec<_> = rows.into_iter().map(|(n, c)| (n, c.0)).collect();
     let result = run(&guards, req, |m, texts| state.llm.moderate(m, texts, key)).await;
     if let Err(e) = &result {
         state.llm.refused(key, req, e);
     }
-    result
+    result.map(|()| guards.into_iter().map(|(n, _)| n).collect())
 }
 
 /// Request fields holding text that people or apps wrote, across every API's request format

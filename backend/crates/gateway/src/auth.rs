@@ -202,42 +202,63 @@ impl FromRequestParts<GatewayState> for KeyContext {
         let key = presented_key(parts).ok_or_else(|| {
             LlmError::unauthorized("Missing API key: send `Authorization: Bearer <key>`")
         })?;
-        let hash = sha256_hex(key);
+        authenticate(state, key).await
+    }
+}
 
-        if state.master_key_hash.as_deref() == Some(hash.as_str()) {
-            return Ok(KeyContext::master());
-        }
+/// The master key, or a virtual key that passes its checks, taking a slot under its limits
+pub(crate) async fn authenticate(state: &GatewayState, key: &str) -> Result<KeyContext, LlmError> {
+    let hash = sha256_hex(key);
 
-        let row: KeyRow = sqlx::query_as(KEY_QUERY)
-            .bind(&hash)
+    if state.master_key_hash.as_deref() == Some(hash.as_str()) {
+        return Ok(KeyContext::master());
+    }
+
+    let row: KeyRow = sqlx::query_as(KEY_QUERY)
+        .bind(&hash)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(LlmError::internal)?
+        .ok_or_else(|| LlmError::unauthorized("Invalid API key"))?;
+    row.check()?;
+
+    // Taken first: if a rate limit below rejects the request, dropping it frees the slot
+    let in_flight = state
+        .limiter
+        .start(row.id, row.max_parallel_requests)
+        .await?;
+    state
+        .limiter
+        .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)
+        .await?;
+    if let Some(team_id) = row.team_id {
+        state
+            .limiter
+            .check(
+                &format!("team:{team_id}"),
+                row.team_rpm_limit,
+                row.team_tpm_limit,
+            )
+            .await?;
+    }
+    touch(state.db.clone(), row.id);
+    Ok(row.into_context(in_flight))
+}
+
+/// A signed-in user with no key (the Playground): their spend and budget, no key limits
+pub(crate) async fn for_user(state: &GatewayState, user_id: i32) -> Result<KeyContext, LlmError> {
+    let (spend, max): (f64, Option<f64>) =
+        sqlx::query_as("SELECT spend, max_budget FROM users WHERE id = $1")
+            .bind(user_id)
             .fetch_optional(&state.db)
             .await
             .map_err(LlmError::internal)?
-            .ok_or_else(|| LlmError::unauthorized("Invalid API key"))?;
-        row.check()?;
-
-        // Taken first: if a rate limit below rejects the request, dropping it frees the slot
-        let in_flight = state
-            .limiter
-            .start(row.id, row.max_parallel_requests)
-            .await?;
-        state
-            .limiter
-            .check(&format!("key:{}", row.id), row.rpm_limit, row.tpm_limit)
-            .await?;
-        if let Some(team_id) = row.team_id {
-            state
-                .limiter
-                .check(
-                    &format!("team:{team_id}"),
-                    row.team_rpm_limit,
-                    row.team_tpm_limit,
-                )
-                .await?;
-        }
-        touch(state.db.clone(), row.id);
-        Ok(row.into_context(in_flight))
-    }
+            .ok_or_else(|| LlmError::unauthorized("No such user"))?;
+    within_budget("user", Some(spend), max)?;
+    Ok(KeyContext {
+        user_id: Some(user_id),
+        ..KeyContext::master()
+    })
 }
 
 fn touch(db: PgPool, key_id: i64) {

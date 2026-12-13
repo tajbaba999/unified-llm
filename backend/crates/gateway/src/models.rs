@@ -43,6 +43,10 @@ pub async fn list_models(
     State(state): State<GatewayState>,
     key: KeyContext,
 ) -> Result<Json<ModelList>, LlmError> {
+    list(&state, &key).await.map(Json)
+}
+
+pub(crate) async fn list(state: &GatewayState, key: &KeyContext) -> Result<ModelList, LlmError> {
     let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT m.name, p.name, m.created_at FROM models m JOIN providers p ON p.id = m.provider_id
          WHERE m.enabled AND p.enabled ORDER BY m.name",
@@ -50,7 +54,7 @@ pub async fn list_models(
     .fetch_all(&state.db)
     .await
     .map_err(LlmError::internal)?;
-    Ok(Json(ModelList {
+    Ok(ModelList {
         object: "list",
         data: rows
             .into_iter()
@@ -62,5 +66,5 @@ pub async fn list_models(
                 owned_by,
             })
             .collect(),
-    }))
+    })
 }

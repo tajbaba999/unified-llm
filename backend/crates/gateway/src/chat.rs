@@ -1,4 +1,4 @@
-use axum::{body::Bytes, extract::State, response::Response};
+use axum::{body::Bytes, extract::State, http::HeaderValue, response::Response};
 use serde_json::Value;
 
 use crate::{GatewayState, auth::KeyContext, error::LlmError, events, guardrails};
@@ -26,6 +26,14 @@ use crate::{GatewayState, auth::KeyContext, error::LlmError, events, guardrails}
 )]
 pub async fn chat_completions(
     State(state): State<GatewayState>,
+    key: KeyContext,
+    body: Bytes,
+) -> Result<Response, LlmError> {
+    chat(&state, key, body).await
+}
+
+pub(crate) async fn chat(
+    state: &GatewayState,
     mut key: KeyContext,
     body: Bytes,
 ) -> Result<Response, LlmError> {
@@ -36,6 +44,12 @@ pub async fn chat_completions(
         return Err(LlmError::invalid_request("The body must be a JSON object"));
     }
     (key.end_user, key.tags) = events::attribution(&mut req)?;
-    guardrails::apply(&state, &mut req, &key).await?;
-    state.llm.chat(req, &key).await
+    let ran = guardrails::apply(state, &mut req, &key).await?;
+    let mut resp = state.llm.chat(req, &key).await?;
+    if let Ok(v) = HeaderValue::from_str(&ran.join(", "))
+        && !ran.is_empty()
+    {
+        resp.headers_mut().insert("x-ullm-guardrails", v);
+    }
+    Ok(resp)
 }

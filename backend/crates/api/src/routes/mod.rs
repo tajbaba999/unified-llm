@@ -3,13 +3,14 @@ mod auth;
 pub mod guardrails;
 mod keys;
 mod llm_models;
+mod playground;
 mod providers;
 mod teams;
 mod usage;
 mod users;
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     http::StatusCode,
     routing::{delete, get, patch, post},
@@ -40,6 +41,7 @@ use crate::{auth::session, state::AppState};
         providers::delete_provider,
         guardrails::list_guardrails, guardrails::create_guardrail, guardrails::update_guardrail,
         guardrails::delete_guardrail,
+        playground::models, playground::chat,
         llm_models::list_models, llm_models::create_model, llm_models::update_model,
         llm_models::delete_model,
         llm_models::list_deployments, llm_models::create_deployment,
@@ -56,6 +58,7 @@ use crate::{auth::session, state::AppState};
         (name = "teams", description = "Teams, members and team admins"),
         (name = "keys", description = "Virtual API keys"),
         (name = "providers", description = "Where requests go: OpenAI, Anthropic and compatible servers, with encrypted API keys"),
+        (name = "playground", description = "Chat with the catalog from the dashboard, as yourself or with a virtual key"),
         (name = "guardrails", description = "Checks on requests before they reach a provider: personal data, blocked words, moderation"),
         (name = "models", description = "The model catalog: names callers use, their provider, fallbacks and prices"),
         (name = "usage", description = "Request and spend analytics from the request log"),
@@ -159,6 +162,14 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route(
             "/models/{id}/deployments/{dep_id}",
             patch(llm_models::update_deployment).delete(llm_models::delete_deployment),
+        )
+        .route(
+            "/playground/models",
+            get(playground::models).layer(Extension(gateway.clone())),
+        )
+        .route(
+            "/playground/chat/completions",
+            post(playground::chat).layer(Extension(gateway.clone())),
         )
         .route("/usage/analytics", get(usage::analytics))
         .route("/usage/logs", get(usage::logs))
