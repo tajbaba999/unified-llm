@@ -33,6 +33,26 @@ export function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
+/** "openai/gpt-4o=5, b=10" → { "openai/gpt-4o": 5, b: 10 }. null if an entry isn't model=amount. */
+export function parseModelBudgets(value: string): Record<string, number> | null {
+  const out: Record<string, number> = {};
+  for (const item of splitList(value)) {
+    const at = item.lastIndexOf("=");
+    const model = item.slice(0, at).trim();
+    const amount = item.slice(at + 1).trim();
+    const n = Number(amount);
+    if (at < 0 || !model || !amount || !Number.isFinite(n) || n < 0) return null;
+    out[model] = n;
+  }
+  return out;
+}
+
+export function formatModelBudgets(budgets: Record<string, number>): string {
+  return Object.entries(budgets)
+    .map(([model, max]) => `${model}=${max}`)
+    .join(", ");
+}
+
 /** A blank field means "unset" (null); a non-number also becomes null. */
 export function optionalNumber(value: string): number | null {
   const trimmed = value.trim();

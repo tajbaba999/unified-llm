@@ -57,9 +57,14 @@ pub fn spawn_resets(db: PgPool) {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         loop {
             tick.tick().await;
-            for table in ["api_keys", "users", "teams"] {
+            for (table, extra) in [
+                ("api_keys", ", model_spend = '{}'"),
+                ("users", ""),
+                ("teams", ""),
+            ] {
                 let sql = format!(
-                    "UPDATE {table} SET spend = 0, budget_reset_at = now() + budget_duration::interval
+                    "UPDATE {table} SET spend = 0{extra},
+                         budget_reset_at = now() + budget_duration::interval
                      WHERE budget_reset_at <= now()"
                 );
                 if let Err(e) = sqlx::query(&sql).execute(&db).await {

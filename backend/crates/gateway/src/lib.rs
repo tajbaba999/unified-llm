@@ -9,6 +9,7 @@ mod error;
 mod events;
 mod gateway;
 mod limits;
+pub use events::spawn_cleanup as spawn_request_log_cleanup;
 pub use limits::redis_from_env;
 mod metrics;
 mod models;

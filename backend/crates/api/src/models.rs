@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
 use ullm_core::{
     llm::ProviderKind,
     permissions::{Permission, Role, TeamRole},
@@ -169,6 +172,14 @@ pub struct ApiKey {
     pub created_at: DateTime<Utc>,
     /// After a regenerate with a grace period: when the old secret stops working
     pub previous_key_expires_at: Option<DateTime<Utc>>,
+    /// Requests this key may have in progress at once; null = no limit
+    pub max_parallel_requests: Option<i32>,
+    /// Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`; they reset with the key's budget
+    #[schema(value_type = HashMap<String, f64>)]
+    pub model_max_budget: Json<HashMap<String, f64>>,
+    /// Spend per model this budget period
+    #[schema(value_type = HashMap<String, f64>)]
+    pub model_spend: Json<HashMap<String, f64>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -189,6 +200,10 @@ pub struct NewApiKey {
     pub tpm_limit: Option<i32>,
     /// 1 to 3650; omit for no expiry
     pub expires_in_days: Option<i64>,
+    /// Requests this key may have in progress at once (at least 1); omit for no limit
+    pub max_parallel_requests: Option<i32>,
+    /// Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`, reset with the key's budget
+    pub model_max_budget: Option<HashMap<String, f64>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -200,6 +215,10 @@ pub struct UpdateApiKey {
     pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
+    /// Requests this key may have in progress at once (at least 1)
+    pub max_parallel_requests: Option<i32>,
+    /// Replaces all per-model budgets; `{}` removes them
+    pub model_max_budget: Option<HashMap<String, f64>>,
 }
 
 #[derive(Deserialize, ToSchema)]

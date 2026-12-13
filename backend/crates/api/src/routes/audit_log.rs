@@ -3,9 +3,9 @@ use axum::{
     extract::{Query, State},
 };
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgPool, types};
 use ullm_core::{error::AppResult, permissions::Permission};
 use utoipa::ToSchema;
 
@@ -18,7 +18,7 @@ pub struct AuditQuery {
     pub before: Option<i64>,
     /// Page size (1–200, default 50)
     pub limit: Option<i64>,
-    /// Only changes to one kind of thing: key, team, user, model, deployment or provider
+    /// Only one kind of action: key, team, user, model, deployment, provider or auth (sign-ins)
     pub kind: Option<String>,
 }
 
@@ -27,25 +27,17 @@ pub struct AuditQuery {
 pub struct AuditEntry {
     pub id: i64,
     pub created_at: DateTime<Utc>,
-    /// "user:<id>" or "master_key"
+    /// "user:<id>", "master_key", or "anonymous" for failed sign-ins
     pub actor: String,
     pub actor_email: Option<String>,
     /// e.g. "key.create", "team.member_add"
     pub action: String,
-    /// e.g. "key:12"
+    /// e.g. "key:12", or "email:<address>" for a failed sign-in with no matching account
     pub target: String,
     pub target_name: Option<String>,
     /// The request's fields as recorded; null means the field wasn't sent
-    #[serde(serialize_with = "as_json")]
     #[schema(value_type = Object)]
-    pub details: String,
-}
-
-/// JSONB is read as text (sqlx's `json` feature is off) and sent as the JSON it is
-fn as_json<S: Serializer>(text: &str, s: S) -> Result<S::Ok, S::Error> {
-    serde_json::from_str::<Value>(text)
-        .map_err(serde::ser::Error::custom)?
-        .serialize(s)
+    pub details: types::Json<Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,7 +61,7 @@ pub async fn list(
 
     // One extra row tells whether there's a next page
     let mut items = sqlx::query_as::<_, AuditEntry>(
-        "SELECT a.id, a.created_at, a.actor, a.action, a.target, a.details::text AS details,
+        "SELECT a.id, a.created_at, a.actor, a.action, a.target, a.details,
                 u.email AS actor_email,
                 CASE t.kind
                     WHEN 'key' THEN (SELECT name FROM api_keys WHERE id = t.id)
@@ -77,6 +69,7 @@ pub async fn list(
                     WHEN 'user' THEN (SELECT email FROM users WHERE id = t.id)
                     WHEN 'model' THEN (SELECT name FROM models WHERE id = t.id)
                     WHEN 'provider' THEN (SELECT name FROM providers WHERE id = t.id)
+                    WHEN 'email' THEN substring(a.target FROM 7)
                     -- A deployment is named after its model
                     WHEN 'deployment' THEN
                         (SELECT name FROM models WHERE id = (a.details->>'model_id')::int8)
@@ -86,7 +79,7 @@ pub async fn list(
                              substring(a.target FROM '^[a-z_]+:([0-9]+)$')::int8 AS id) t
          LEFT JOIN users u ON u.id = substring(a.actor FROM '^user:([0-9]+)')::int
          WHERE ($1::int8 IS NULL OR a.id < $1)
-           AND ($2::text IS NULL OR t.kind = $2)
+           AND ($2::text IS NULL OR split_part(a.action, '.', 1) = $2)
          ORDER BY a.id DESC
          LIMIT $3",
     )
@@ -121,7 +114,7 @@ mod tests {
             action: "key.create".into(),
             target: "key:1".into(),
             target_name: None,
-            details: r#"{"prefix":"sk-ab","team_id":null}"#.into(),
+            details: types::Json(json!({ "prefix": "sk-ab", "team_id": null })),
         };
         let out = serde_json::to_value(&entry).unwrap();
         assert_eq!(

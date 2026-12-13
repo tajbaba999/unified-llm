@@ -2,6 +2,8 @@
 //! read (per-key / per-model / over-time), and doubles as a LiteLLM-style spend log.
 //! Written in the background so callers don't wait.
 
+use std::time::Duration;
+
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -127,6 +129,52 @@ pub fn record(db: PgPool, e: Event<'_>) {
         .await;
         if let Err(e) = result {
             tracing::warn!("recording request event failed: {e}");
+        }
+    });
+}
+
+/// With `REQUEST_LOG_RETENTION_DAYS` set, deletes request rows older than that every hour.
+/// Unset or 0 keeps them forever. Usage charts can't look back further than this.
+pub fn spawn_cleanup(db: PgPool) {
+    let raw = std::env::var("REQUEST_LOG_RETENTION_DAYS").unwrap_or_default();
+    let days = match raw.trim() {
+        "" | "0" => return,
+        s => match s.parse::<i32>() {
+            Ok(days) if days > 0 => days,
+            _ => {
+                tracing::warn!(
+                    "REQUEST_LOG_RETENTION_DAYS={raw} isn't a number of days: keeping all request logs"
+                );
+                return;
+            }
+        },
+    };
+    tracing::info!("Request logs older than {days} days are deleted hourly");
+    const BATCH: u64 = 10_000;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            // In batches, so a big first cleanup doesn't hold one long-running delete
+            loop {
+                let result = sqlx::query(
+                    "DELETE FROM request_events WHERE id IN (
+                         SELECT id FROM request_events
+                         WHERE created_at < now() - make_interval(days => $1) LIMIT $2)",
+                )
+                .bind(days)
+                .bind(BATCH as i64)
+                .execute(&db)
+                .await;
+                match result {
+                    Ok(done) if done.rows_affected() == BATCH => continue,
+                    Ok(_) => break,
+                    Err(e) => {
+                        tracing::warn!("deleting old request logs failed: {e}");
+                        break;
+                    }
+                }
+            }
         }
     });
 }

@@ -37,7 +37,19 @@ const kinds = [
   { value: "model", label: "Models" },
   { value: "deployment", label: "Deployments" },
   { value: "provider", label: "Providers" },
+  { value: "auth", label: "Sign-ins" },
 ];
+
+const actors: Record<string, string> = {
+  master_key: "Master key",
+  anonymous: "Not signed in",
+};
+
+const signIns: Record<string, string> = {
+  "auth.login": "Signed in",
+  "auth.login_failed": "Failed sign-in",
+  "auth.password_change": "Changed password",
+};
 
 const verbs: Record<string, string> = {
   create: "Created",
@@ -52,6 +64,7 @@ const verbs: Record<string, string> = {
 
 /** "team.member_add" → "Added a member to team" */
 function describe(action: string) {
+  if (signIns[action]) return signIns[action];
   const [kind, verb] = action.split(".");
   return verbs[verb] ? `${verbs[verb]} ${kind}` : action;
 }
@@ -67,7 +80,7 @@ function Audit() {
         <div>
           <h1 className="text-2xl font-semibold">Audit log</h1>
           <p className="text-sm text-muted-foreground">
-            Every change to keys, teams, users, models and providers, and who made it.
+            Every change to keys, teams, users, models and providers, and every sign-in.
           </p>
         </div>
         <Button variant="outline" onClick={() => log.refetch()} disabled={log.isFetching}>
@@ -130,7 +143,7 @@ function Audit() {
 }
 
 function Row({ e }: { e: AuditEntry }) {
-  const who = e.actor_email ?? (e.actor === "master_key" ? "Master key" : e.actor);
+  const who = e.actor_email ?? actors[e.actor] ?? e.actor;
   // Fields the request didn't send are recorded as null
   const details = Object.entries(e.details as Record<string, unknown>).filter(([, v]) => v != null);
   return (

@@ -571,6 +571,19 @@ export interface components {
             last_used_at?: string | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once; null = no limit
+             */
+            max_parallel_requests?: number | null;
+            /** @description Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`; they reset with the key's budget */
+            model_max_budget: {
+                [key: string]: number;
+            };
+            /** @description Spend per model this budget period */
+            model_spend: {
+                [key: string]: number;
+            };
             models: string[];
             name: string;
             /**
@@ -593,7 +606,7 @@ export interface components {
         AuditEntry: {
             /** @description e.g. "key.create", "team.member_add" */
             action: string;
-            /** @description "user:<id>" or "master_key" */
+            /** @description "user:<id>", "master_key", or "anonymous" for failed sign-ins */
             actor: string;
             actor_email?: string | null;
             /** Format: date-time */
@@ -602,7 +615,7 @@ export interface components {
             details: Record<string, never>;
             /** Format: int64 */
             id: number;
-            /** @description e.g. "key:12" */
+            /** @description e.g. "key:12", or "email:<address>" for a failed sign-in with no matching account */
             target: string;
             target_name?: string | null;
         };
@@ -799,6 +812,15 @@ export interface components {
             expires_in_days?: number | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once (at least 1); omit for no limit
+             */
+            max_parallel_requests?: number | null;
+            /** @description Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`, reset with the key's budget */
+            model_max_budget?: {
+                [key: string]: number;
+            } | null;
             /** @description Allowed models; empty = whatever the team allows. Supports `openai/*` */
             models?: string[] | null;
             name: string;
@@ -965,6 +987,15 @@ export interface components {
             budget_duration?: string | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once (at least 1)
+             */
+            max_parallel_requests?: number | null;
+            /** @description Replaces all per-model budgets; `{}` removes them */
+            model_max_budget?: {
+                [key: string]: number;
+            } | null;
             models?: string[] | null;
             name?: string | null;
             /** Format: int32 */
@@ -1082,7 +1113,7 @@ export interface operations {
                 before?: number;
                 /** @description Page size (1–200, default 50) */
                 limit?: number;
-                /** @description Only changes to one kind of thing: key, team, user, model, deployment or provider */
+                /** @description Only one kind of action: key, team, user, model, deployment, provider or auth (sign-ins) */
                 kind?: string;
             };
             header?: never;
