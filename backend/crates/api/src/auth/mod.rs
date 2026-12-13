@@ -22,8 +22,8 @@ pub use principal::Principal;
 /// Defaults to `admin@example.com` / `admin`; override with `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
 /// The password is (re)set to this value on every start, so the login always works.
 pub async fn bootstrap_admin(db: &PgPool) {
-    let email = std::env::var("ADMIN_EMAIL").unwrap_or_else(|_| "admin@example.com".into());
-    let pw = std::env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "admin".into());
+    let email = env_or("ADMIN_EMAIL", "admin@example.com");
+    let pw = env_or("ADMIN_PASSWORD", "admin");
     let email = email.trim();
     // hash_unchecked so the short, shared default `admin` is allowed here;
     // the 12-character rule still applies to real users and password changes.
@@ -39,6 +39,31 @@ pub async fn bootstrap_admin(db: &PgPool) {
     .await
     .expect("Failed to create the admin");
     tracing::info!("Admin login ready: {email}");
+}
+
+/// Env var's value, or `default` when unset or blank. docker compose turns an unset `${VAR}`
+/// into "", so without the blank check an empty ADMIN_PASSWORD would wipe the admin password.
+fn env_or(name: &str, default: &str) -> String {
+    or_default(std::env::var(name).ok(), default)
+}
+
+fn or_default(value: Option<String>, default: &str) -> String {
+    value
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+#[cfg(test)]
+mod admin_env_tests {
+    use super::or_default;
+
+    #[test]
+    fn blank_or_missing_falls_back_to_the_default() {
+        assert_eq!(or_default(None, "admin"), "admin");
+        assert_eq!(or_default(Some(String::new()), "admin"), "admin");
+        assert_eq!(or_default(Some("   ".into()), "admin"), "admin");
+        assert_eq!(or_default(Some("secret".into()), "admin"), "secret");
+    }
 }
 
 /// The caller's role in a team, if they're on it.
