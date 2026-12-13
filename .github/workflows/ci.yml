@@ -54,5 +54,15 @@ jobs:
       - run: curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/
       # The Next.js rewrite must reach the Rust API
       - run: curl -fsS http://localhost:3000/api/v1/health
+      # Runs each page's queries on the real schema: SQL naming a dropped column is a 500 here
+      - name: Admin API smoke test
+        run: |
+          curl -fsS -c jar -H 'content-type: application/json' \
+            -d '{"email":"admin@example.com","password":"admin"}' http://localhost:8000/api/v1/auth/login
+          for path in auth/me users teams keys models providers guardrails audit \
+                      usage/analytics usage/logs playground/models; do
+            curl -fsS -b jar -o /dev/null "http://localhost:8000/api/v1/$path" || { echo "GET /api/v1/$path failed"; exit 1; }
+          done
+          test "$(curl -sS -b jar -o /dev/null -w '%{http_code}' http://localhost:8000/api/v1/usage/logs/1)" = 404
       - if: failure()
         run: docker compose logs

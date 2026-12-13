@@ -73,7 +73,7 @@ function AllUsage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat label="Total user spend" value={formatMoney(userSpend)} />
         <Stat label="Total team spend" value={formatMoney(teamSpend)} />
-        <Stat label="Active keys" value={String((keys.data ?? []).length)} />
+        <Stat label="API keys" value={String((keys.data ?? []).length)} />
       </div>
 
       <section className="space-y-3">

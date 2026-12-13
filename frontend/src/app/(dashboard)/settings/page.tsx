@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Boxes, Server } from "lucide-react";
+import { Boxes, Server, ShieldCheck } from "lucide-react";
+import { useGuardrails } from "@/api/queries/guardrails";
 import { useModels } from "@/api/queries/models";
 import { useProviders } from "@/api/queries/providers";
 import { NoAccess } from "@/components/no-access";
@@ -16,6 +17,7 @@ export default function SettingsPage() {
 function Settings() {
   const providers = useProviders();
   const models = useModels();
+  const guardrails = useGuardrails();
 
   const cards = [
     {
@@ -32,6 +34,13 @@ function Settings() {
       description: "The catalog callers pick from, with fallbacks and prices.",
       count: models.data?.length,
     },
+    {
+      href: "/guardrails",
+      icon: ShieldCheck,
+      title: "Guardrails",
+      description: "Checks that block or mask what callers send, chosen per request.",
+      count: guardrails.data?.length,
+    },
   ];
 
   return (
@@ -40,7 +49,7 @@ function Settings() {
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="text-sm text-muted-foreground">Configure the gateway.</p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((c) => (
           <Link key={c.href} href={c.href} className="rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
             <Card className="h-full transition-colors hover:border-ring">
