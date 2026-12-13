@@ -13,6 +13,7 @@ import {
   KeyRound,
   LockKeyhole,
   LogOut,
+  ScrollText,
   Server,
   Settings,
   Users,
@@ -56,6 +57,7 @@ type NavItem = {
 const nav: NavItem[] = [
   { title: "Home", href: "/", icon: House },
   { title: "Usage", href: "/usage", icon: ChartLine, anyOf: ["usage:read:own"] },
+  { title: "Logs", href: "/logs", icon: ScrollText, anyOf: ["usage:read:own"] },
   { title: "API keys", href: "/keys", icon: KeyRound, anyOf: ["keys:read:own", "keys:read:all"] },
   // Team admins and members see their own teams even without the global teams:read.
   { title: "Teams", href: "/teams", icon: Building2, show: (me) => canAny(me, ["teams:read"]) || me.teams.length > 0 },
