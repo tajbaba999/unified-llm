@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit log, newest first: every change made through the admin API, and who made it. */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/change-password": {
         parameters: {
             query?: never;
@@ -153,6 +170,26 @@ export interface paths {
         put?: never;
         /** Block a key immediately (it stays listed and can be unblocked) */
         post: operations["block_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/keys/{id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a key a new secret, keeping its name, budget, spend, limits and history. The new
+         *     secret is in the response only this once; the old one stops now or after `grace_hours`.
+         */
+        post: operations["regenerate_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -362,10 +399,31 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Usage analytics from `request_events`: totals, a daily series, and a per-model breakdown.
+         * Usage analytics from `request_events`: totals, a daily series, and breakdowns by model,
+         *     end user and tag.
          *     With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
          */
         get: operations["analytics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Request log, newest first: one row per request through the gateway, without prompts or
+         *     replies. With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+         */
+        get: operations["logs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -481,7 +539,11 @@ export interface components {
             user_id: number;
         };
         Analytics: {
+            /** @description Top 20 by spend, from each request's `user` field */
+            by_end_user: components["schemas"]["GroupUsage"][];
             by_model: components["schemas"]["ModelUsage"][];
+            /** @description Top 20 by spend, from `metadata.tags`. A request with several tags counts under each. */
+            by_tag: components["schemas"]["GroupUsage"][];
             daily: components["schemas"]["DailyPoint"][];
             totals: components["schemas"]["Totals"];
         };
@@ -509,8 +571,26 @@ export interface components {
             last_used_at?: string | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once; null = no limit
+             */
+            max_parallel_requests?: number | null;
+            /** @description Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`; they reset with the key's budget */
+            model_max_budget: {
+                [key: string]: number;
+            };
+            /** @description Spend per model this budget period */
+            model_spend: {
+                [key: string]: number;
+            };
             models: string[];
             name: string;
+            /**
+             * Format: date-time
+             * @description After a regenerate with a grace period: when the old secret stops working
+             */
+            previous_key_expires_at?: string | null;
             /** Format: int32 */
             rpm_limit?: number | null;
             /** Format: double */
@@ -521,6 +601,31 @@ export interface components {
             tpm_limit?: number | null;
             /** Format: int32 */
             user_id?: number | null;
+        };
+        /** @description One change. Names are looked up now, so they're null for anything since deleted. */
+        AuditEntry: {
+            /** @description e.g. "key.create", "team.member_add" */
+            action: string;
+            /** @description "user:<id>", "master_key", or "anonymous" for failed sign-ins */
+            actor: string;
+            actor_email?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The request's fields as recorded; null means the field wasn't sent */
+            details: Record<string, never>;
+            /** Format: int64 */
+            id: number;
+            /** @description e.g. "key:12", or "email:<address>" for a failed sign-in with no matching account */
+            target: string;
+            target_name?: string | null;
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEntry"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page; null when there are no more
+             */
+            next_before?: number | null;
         };
         ChangePassword: {
             current_password: string;
@@ -566,6 +671,16 @@ export interface components {
              */
             weight: number;
         };
+        /** @description Usage for one end user or one tag */
+        GroupUsage: {
+            /** Format: double */
+            cost_usd: number;
+            name: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            tokens: number;
+        };
         Health: {
             /** @example up */
             database: string;
@@ -596,6 +711,47 @@ export interface components {
              * @description USD per 1M output tokens
              */
             output_cost_per_mtok?: number | null;
+        };
+        /** @description One request. Names are null when the key, user or team was deleted (or for the master key). */
+        LogEntry: {
+            /** Format: int64 */
+            completion_tokens: number;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            created_at: string;
+            end_user?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            key_id?: number | null;
+            key_name?: string | null;
+            /** Format: int64 */
+            latency_ms: number;
+            model: string;
+            /** Format: int64 */
+            prompt_tokens: number;
+            provider: string;
+            /** @description "success" or e.g. "error_502" */
+            status: string;
+            /** Format: int32 */
+            status_code: number;
+            streaming: boolean;
+            tags: string[];
+            /** Format: int64 */
+            team_id?: number | null;
+            team_name?: string | null;
+            user_email?: string | null;
+            /** Format: int32 */
+            user_id?: number | null;
+        };
+        LogPage: {
+            items: components["schemas"]["LogEntry"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page; null when there are no more
+             */
+            next_before?: number | null;
         };
         LoginRequest: {
             /** @example admin@example.com */
@@ -656,6 +812,15 @@ export interface components {
             expires_in_days?: number | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once (at least 1); omit for no limit
+             */
+            max_parallel_requests?: number | null;
+            /** @description Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`, reset with the key's budget */
+            model_max_budget?: {
+                [key: string]: number;
+            } | null;
             /** @description Allowed models; empty = whatever the team allows. Supports `openai/*` */
             models?: string[] | null;
             name: string;
@@ -734,7 +899,7 @@ export interface components {
             role?: components["schemas"]["Role"] | null;
         };
         /** @enum {string} */
-        Permission: "users:read" | "users:write" | "teams:read" | "teams:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:use" | "settings:read" | "settings:write";
+        Permission: "users:read" | "users:write" | "teams:read" | "teams:write" | "keys:read:own" | "keys:write:own" | "keys:read:all" | "keys:write:all" | "usage:read:own" | "usage:read:all" | "models:use" | "settings:read" | "settings:write" | "audit:read";
         /** @description The API key is stored encrypted; only its last 4 characters are ever returned. */
         Provider: {
             /**
@@ -756,6 +921,13 @@ export interface components {
         };
         /** @enum {string} */
         ProviderKind: "openai_compatible" | "anthropic";
+        RegenerateApiKey: {
+            /**
+             * Format: int32
+             * @description Hours the old secret keeps working (0–168); 0 or absent = it stops at once
+             */
+            grace_hours?: number | null;
+        };
         /** @enum {string} */
         Role: "proxy_admin" | "proxy_admin_viewer" | "internal_user" | "internal_user_viewer";
         Team: {
@@ -815,6 +987,15 @@ export interface components {
             budget_duration?: string | null;
             /** Format: double */
             max_budget?: number | null;
+            /**
+             * Format: int32
+             * @description Requests this key may have in progress at once (at least 1)
+             */
+            max_parallel_requests?: number | null;
+            /** @description Replaces all per-model budgets; `{}` removes them */
+            model_max_budget?: {
+                [key: string]: number;
+            } | null;
             models?: string[] | null;
             name?: string | null;
             /** Format: int32 */
@@ -922,6 +1103,39 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description Only entries older than this id: the previous page's `next_before` */
+                before?: number;
+                /** @description Page size (1–200, default 50) */
+                limit?: number;
+                /** @description Only one kind of action: key, team, user, model, deployment, provider or auth (sign-ins) */
+                kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Needs `audit:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1175,6 +1389,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiKey"];
                 };
+            };
+        };
+    };
+    regenerate_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateApiKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description Not allowed to manage this key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1729,6 +1975,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Analytics"];
+                };
+            };
+            /** @description Needs `usage:read:own` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    logs: {
+        parameters: {
+            query?: {
+                /** @description Only requests older than this id: the previous page's `next_before` */
+                before?: number;
+                /** @description Page size (1–200, default 50) */
+                limit?: number;
+                status?: "success" | "error";
+                model?: string;
+                key_id?: number;
+                end_user?: string;
+                tag?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
                 };
             };
             /** @description Needs `usage:read:own` */

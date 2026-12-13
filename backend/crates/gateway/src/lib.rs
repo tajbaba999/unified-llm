@@ -1,6 +1,7 @@
 //! The OpenAI-compatible LLM gateway (`/v1/*`).
 //! A server mounts it with [`router`] and adds [`ApiDoc`] to its OpenAPI document.
 
+mod alerts;
 mod auth;
 mod cache;
 mod chat;
@@ -9,6 +10,7 @@ mod error;
 mod events;
 mod gateway;
 mod limits;
+pub use events::spawn_cleanup as spawn_request_log_cleanup;
 pub use limits::redis_from_env;
 mod metrics;
 mod models;

@@ -3,9 +3,11 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use std::collections::HashMap;
+
 use chrono::{Duration, Utc};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgPool, types};
 use ullm_core::{
     error::{AppError, AppResult},
     permissions::{Permission, TeamRole},
@@ -16,12 +18,33 @@ use crate::{
     audit,
     auth::{self, Principal},
     budget,
-    models::{ApiKey, CreatedApiKey, NewApiKey, UpdateApiKey},
+    models::{ApiKey, CreatedApiKey, NewApiKey, RegenerateApiKey, UpdateApiKey},
 };
 
 const KEY_COLS: &str = "id, name, key_prefix, user_id, team_id, models, max_budget, spend, \
                         budget_duration, budget_reset_at, rpm_limit, tpm_limit, expires_at, \
-                        blocked, last_used_at, created_at";
+                        blocked, last_used_at, created_at, previous_key_expires_at, \
+                        max_parallel_requests, model_max_budget, model_spend";
+
+/// At least one request in progress at a time, and per-model budgets that are real amounts
+fn check_limits(
+    max_parallel: Option<i32>,
+    model_budgets: Option<&HashMap<String, f64>>,
+) -> AppResult<()> {
+    if max_parallel.is_some_and(|n| n < 1) {
+        return Err(AppError::BadRequest(
+            "max_parallel_requests must be at least 1".into(),
+        ));
+    }
+    for (model, max) in model_budgets.into_iter().flatten() {
+        if model.trim().is_empty() || !max.is_finite() || *max < 0.0 {
+            return Err(AppError::BadRequest(format!(
+                "Per-model budget `{model}: {max}` isn't valid: use a model name and an amount of 0 or more"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// May the caller change or delete this key?
 /// Admins: any key. Owners: their own. Team admins: their team's keys.
@@ -152,13 +175,15 @@ pub async fn create_key(
     };
 
     let duration = budget::parse(body.budget_duration.as_deref())?;
+    check_limits(body.max_parallel_requests, body.model_max_budget.as_ref())?;
 
     let generated = tokens::generate_api_key();
     let sql = format!(
         "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, team_id, models, max_budget,
-                               rpm_limit, tpm_limit, expires_at, budget_duration, budget_reset_at)
+                               rpm_limit, tpm_limit, expires_at, budget_duration, budget_reset_at,
+                               max_parallel_requests, model_max_budget)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 NULLIF($11, ''), now() + NULLIF($11, '')::interval)
+                 NULLIF($11, ''), now() + NULLIF($11, '')::interval, $12, $13)
          RETURNING {KEY_COLS}"
     );
     let api_key = sqlx::query_as::<_, ApiKey>(&sql)
@@ -173,6 +198,8 @@ pub async fn create_key(
         .bind(body.tpm_limit)
         .bind(expires_at)
         .bind(duration)
+        .bind(body.max_parallel_requests)
+        .bind(types::Json(body.model_max_budget.unwrap_or_default()))
         .fetch_one(&db)
         .await?;
 
@@ -213,12 +240,17 @@ pub async fn update_key(
         }
     }
     let duration = budget::parse(body.budget_duration.as_deref())?;
+    check_limits(body.max_parallel_requests, body.model_max_budget.as_ref())?;
     let details = json!({ "models": body.models, "max_budget": body.max_budget,
-                          "budget_duration": duration, "rpm_limit": body.rpm_limit });
+                          "budget_duration": duration, "rpm_limit": body.rpm_limit,
+                          "max_parallel_requests": body.max_parallel_requests,
+                          "model_max_budget": body.model_max_budget });
     let sql = format!(
         "UPDATE api_keys SET name = COALESCE($2, name), models = COALESCE($3, models),
              max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
              tpm_limit = COALESCE($6, tpm_limit),
+             max_parallel_requests = COALESCE($8, max_parallel_requests),
+             model_max_budget = COALESCE($9, model_max_budget),
              {}
          WHERE id = $1 RETURNING {KEY_COLS}",
         budget::set_sql(7)
@@ -231,6 +263,8 @@ pub async fn update_key(
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
         .bind(duration)
+        .bind(body.max_parallel_requests)
+        .bind(body.model_max_budget.map(types::Json))
         .fetch_one(&db)
         .await?;
     audit::record(&db, &p, "key.update", format!("key:{id}"), details).await;
@@ -253,6 +287,57 @@ async fn set_blocked(
     let action = if blocked { "key.block" } else { "key.unblock" };
     audit::record(db, p, action, format!("key:{id}"), json!({})).await;
     Ok(Json(key))
+}
+
+/// Give a key a new secret, keeping its name, budget, spend, limits and history. The new
+/// secret is in the response only this once; the old one stops now or after `grace_hours`.
+#[utoipa::path(post, path = "/api/v1/keys/{id}/regenerate", tag = "keys",
+    request_body = RegenerateApiKey, params(("id" = i64, Path)),
+    responses((status = 200, body = CreatedApiKey), (status = 403, description = "Not allowed to manage this key")))]
+pub async fn regenerate_key(
+    State(db): State<PgPool>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(body): Json<RegenerateApiKey>,
+) -> AppResult<Json<CreatedApiKey>> {
+    require_key_manager(&db, &p, id).await?;
+    let grace_hours = body.grace_hours.unwrap_or(0);
+    if !(0..=168).contains(&grace_hours) {
+        return Err(AppError::BadRequest(
+            "The grace period can be 0 to 168 hours (a week)".into(),
+        ));
+    }
+
+    let generated = tokens::generate_api_key();
+    // Expressions see the row before the update, so `key_hash` here is the old secret.
+    // Regenerating again during a grace period drops the older secret at once.
+    let sql = format!(
+        "UPDATE api_keys SET key_hash = $2, key_prefix = $3,
+             previous_key_hash = CASE WHEN $4 > 0 THEN key_hash END,
+             previous_key_expires_at = CASE WHEN $4 > 0 THEN now() + make_interval(hours => $4) END
+         WHERE id = $1 RETURNING {KEY_COLS}"
+    );
+    let api_key = sqlx::query_as::<_, ApiKey>(&sql)
+        .bind(id)
+        .bind(&generated.hash)
+        .bind(&generated.prefix)
+        .bind(grace_hours)
+        .fetch_optional(&db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    audit::record(
+        &db,
+        &p,
+        "key.regenerate",
+        format!("key:{id}"),
+        json!({ "prefix": generated.prefix, "grace_hours": grace_hours }),
+    )
+    .await;
+    Ok(Json(CreatedApiKey {
+        key: generated.key,
+        api_key,
+    }))
 }
 
 /// Block a key immediately (it stays listed and can be unblocked)

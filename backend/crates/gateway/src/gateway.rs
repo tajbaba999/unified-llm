@@ -26,7 +26,7 @@ use crate::{
     cache::{self, Cache, Control},
     error::LlmError,
     events,
-    limits::RateLimiter,
+    limits::{InFlight, RateLimiter},
     metrics::Metrics,
     providers::{self, Failure, Upstream, anthropic},
     registry::{self, Deployment},
@@ -59,6 +59,10 @@ struct Recorder {
     key_id: Option<i64>,
     user_id: Option<i32>,
     team_id: Option<i64>,
+    end_user: Option<String>,
+    tags: Vec<String>,
+    /// Holds the key's parallel-request slot until the response (or stream) is done
+    _in_flight: Option<Arc<InFlight>>,
 }
 
 impl Recorder {
@@ -70,6 +74,9 @@ impl Recorder {
             key_id: key.key_id,
             user_id: key.user_id,
             team_id: key.team_id,
+            end_user: key.end_user.clone(),
+            tags: key.tags.clone(),
+            _in_flight: key.in_flight.clone(),
         }
     }
 
@@ -96,6 +103,7 @@ impl Recorder {
             self.key_id,
             self.user_id,
             self.team_id,
+            event_model,
             cost,
         );
 
@@ -131,6 +139,8 @@ impl Recorder {
                 cost_usd: cost,
                 latency_ms,
                 streaming,
+                end_user: self.end_user.as_deref(),
+                tags: &self.tags,
             },
         );
     }
@@ -303,18 +313,13 @@ impl Gateway {
         let mut last_err = None;
         while let Some(name) = queue.pop_front() {
             let is_first = std::mem::replace(&mut first, false);
-            if !key.allows_model(&name) {
+            // Not allowed, or its per-model budget is used up
+            if let Err(e) = key.may_use(&name) {
                 if is_first {
-                    rec.fail(
-                        &name,
-                        "unknown",
-                        "-",
-                        StatusCode::FORBIDDEN,
-                        elapsed_ms(started),
-                    );
-                    return Err(LlmError::model_not_allowed(&name));
+                    rec.fail(&name, "unknown", "-", e.status, elapsed_ms(started));
+                    return Err(e);
                 }
-                tracing::warn!("skipping fallback {name}: not allowed for this key");
+                tracing::warn!("skipping fallback {name}: {}", e.message);
                 continue;
             }
             let Some(resolved) = registry::find(&self.db, &self.secrets, &name).await? else {
@@ -413,18 +418,13 @@ impl Gateway {
         let mut last_err = None;
         while let Some(name) = queue.pop_front() {
             let is_first = std::mem::replace(&mut first, false);
-            if !key.allows_model(&name) {
+            // Not allowed, or its per-model budget is used up
+            if let Err(e) = key.may_use(&name) {
                 if is_first {
-                    rec.fail(
-                        &name,
-                        "unknown",
-                        "-",
-                        StatusCode::FORBIDDEN,
-                        elapsed_ms(started),
-                    );
-                    return Err(LlmError::model_not_allowed(&name));
+                    rec.fail(&name, "unknown", "-", e.status, elapsed_ms(started));
+                    return Err(e);
                 }
-                tracing::warn!("skipping fallback {name}: not allowed for this key");
+                tracing::warn!("skipping fallback {name}: {}", e.message);
                 continue;
             }
             let Some(resolved) = registry::find(&self.db, &self.secrets, &name).await? else {

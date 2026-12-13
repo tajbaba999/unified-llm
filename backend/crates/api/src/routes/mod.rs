@@ -1,3 +1,4 @@
+mod audit_log;
 mod auth;
 mod keys;
 mod llm_models;
@@ -32,7 +33,7 @@ use crate::{auth::session, state::AppState};
         teams::list_teams, teams::create_team, teams::update_team,
         teams::list_members, teams::add_member, teams::remove_member,
         keys::list_keys, keys::create_key, keys::update_key, keys::delete_key,
-        keys::block_key, keys::unblock_key,
+        keys::block_key, keys::unblock_key, keys::regenerate_key,
         providers::list_providers, providers::create_provider, providers::update_provider,
         providers::delete_provider,
         llm_models::list_models, llm_models::create_model, llm_models::update_model,
@@ -40,6 +41,8 @@ use crate::{auth::session, state::AppState};
         llm_models::list_deployments, llm_models::create_deployment,
         llm_models::update_deployment, llm_models::delete_deployment,
         usage::analytics,
+        usage::logs,
+        audit_log::list,
     ),
     modifiers(&SecuritySchemes),
     tags(
@@ -51,6 +54,7 @@ use crate::{auth::session, state::AppState};
         (name = "providers", description = "Where requests go: OpenAI, Anthropic and compatible servers, with encrypted API keys"),
         (name = "models", description = "The model catalog: names callers use, their provider, fallbacks and prices"),
         (name = "usage", description = "Request and spend analytics from the request log"),
+        (name = "audit", description = "Who changed what through the admin API"),
     )
 )]
 struct ApiDoc;
@@ -115,6 +119,7 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         )
         .route("/keys/{id}/block", post(keys::block_key))
         .route("/keys/{id}/unblock", post(keys::unblock_key))
+        .route("/keys/{id}/regenerate", post(keys::regenerate_key))
         .route(
             "/providers",
             get(providers::list_providers).post(providers::create_provider),
@@ -139,7 +144,9 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
             "/models/{id}/deployments/{dep_id}",
             patch(llm_models::update_deployment).delete(llm_models::delete_deployment),
         )
-        .route("/usage/analytics", get(usage::analytics));
+        .route("/usage/analytics", get(usage::analytics))
+        .route("/usage/logs", get(usage::logs))
+        .route("/audit", get(audit_log::list));
 
     Router::new()
         .route("/", get(root))

@@ -16,6 +16,11 @@ export function formatDateTime(iso: string | null | undefined, empty = "Never"):
     : empty;
 }
 
+/** Date and time to the second, for log rows. */
+export function formatTimestamp(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+}
+
 export function formatDate(iso: string | null | undefined, empty = "—"): string {
   return iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : empty;
 }
@@ -26,6 +31,26 @@ export function splitList(value: string): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+/** "openai/gpt-4o=5, b=10" → { "openai/gpt-4o": 5, b: 10 }. null if an entry isn't model=amount. */
+export function parseModelBudgets(value: string): Record<string, number> | null {
+  const out: Record<string, number> = {};
+  for (const item of splitList(value)) {
+    const at = item.lastIndexOf("=");
+    const model = item.slice(0, at).trim();
+    const amount = item.slice(at + 1).trim();
+    const n = Number(amount);
+    if (at < 0 || !model || !amount || !Number.isFinite(n) || n < 0) return null;
+    out[model] = n;
+  }
+  return out;
+}
+
+export function formatModelBudgets(budgets: Record<string, number>): string {
+  return Object.entries(budgets)
+    .map(([model, max]) => `${model}=${max}`)
+    .join(", ");
 }
 
 /** A blank field means "unset" (null); a non-number also becomes null. */

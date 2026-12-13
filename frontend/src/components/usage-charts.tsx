@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { type DailyPoint, type ModelUsage, useAnalytics } from "@/api/queries/usage";
+import { type DailyPoint, useAnalytics } from "@/api/queries/usage";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
@@ -66,7 +66,24 @@ export function UsageAnalytics() {
             />
           </div>
 
-          <ByModel rows={data.by_model} />
+          <SpendBars
+            title="Spend by model"
+            rows={data.by_model.map((r) => ({ ...r, name: r.model }))}
+            empty="No requests yet."
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <SpendBars
+              title="Spend by end user"
+              rows={data.by_end_user}
+              empty="No requests with a user field yet."
+            />
+            <SpendBars
+              title="Spend by tag"
+              note="A request with several tags counts under each."
+              rows={data.by_tag}
+              empty="No tagged requests yet. Tag requests with metadata.tags."
+            />
+          </div>
         </>
       )}
     </section>
@@ -172,23 +189,34 @@ function AreaChart({
   );
 }
 
-/** Top models by spend, as a horizontal bar list (magnitude by identity). */
-function ByModel({ rows }: { rows: ModelUsage[] }) {
+/** Top entries by spend, as a horizontal bar list (magnitude by identity). */
+function SpendBars({
+  title,
+  note,
+  rows,
+  empty,
+}: {
+  title: string;
+  note?: string;
+  rows: { name: string; requests: number; cost_usd: number }[];
+  empty: string;
+}) {
   const max = Math.max(1, ...rows.map((r) => r.cost_usd));
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardDescription>Spend by model</CardDescription>
+        <CardDescription>{title}</CardDescription>
+        {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
       </CardHeader>
       <CardContent>
         {rows.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">No requests yet.</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">{empty}</p>
         ) : (
           <ul className="space-y-2.5">
             {rows.map((r) => (
-              <li key={r.model} className="space-y-1" title={`${count(r.requests)} requests`}>
-                <div className="flex items-baseline justify-between text-sm">
-                  <span className="font-medium">{r.model}</span>
+              <li key={r.name} className="space-y-1" title={`${count(r.requests)} requests`}>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{r.name}</span>
                   <span className="tabular-nums text-muted-foreground">
                     {formatMoney(r.cost_usd)}
                   </span>

@@ -24,6 +24,7 @@ async fn main() {
     auth::bootstrap_admin(&pool).await;
     auth::session::spawn_cleanup(pool.clone());
     budget::spawn_resets(pool.clone());
+    ullm_gateway::spawn_request_log_cleanup(pool.clone());
 
     // shares rate limits and login lockouts across instances
     let redis = ullm_gateway::redis_from_env().await;

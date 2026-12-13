@@ -9,10 +9,12 @@ import {
   Building2,
   ChartLine,
   ChevronsUpDown,
+  History,
   House,
   KeyRound,
   LockKeyhole,
   LogOut,
+  ScrollText,
   Server,
   Settings,
   Users,
@@ -56,6 +58,7 @@ type NavItem = {
 const nav: NavItem[] = [
   { title: "Home", href: "/", icon: House },
   { title: "Usage", href: "/usage", icon: ChartLine, anyOf: ["usage:read:own"] },
+  { title: "Logs", href: "/logs", icon: ScrollText, anyOf: ["usage:read:own"] },
   { title: "API keys", href: "/keys", icon: KeyRound, anyOf: ["keys:read:own", "keys:read:all"] },
   // Team admins and members see their own teams even without the global teams:read.
   { title: "Teams", href: "/teams", icon: Building2, show: (me) => canAny(me, ["teams:read"]) || me.teams.length > 0 },
@@ -63,6 +66,7 @@ const nav: NavItem[] = [
   { title: "Models", href: "/models", icon: Boxes, anyOf: ["settings:read"] },
   { title: "Providers", href: "/providers", icon: Server, anyOf: ["settings:read"] },
   { title: "Settings", href: "/settings", icon: Settings, anyOf: ["settings:read"] },
+  { title: "Audit log", href: "/audit", icon: History, anyOf: ["audit:read"] },
 ];
 
 export function AppSidebar({ me }: { me: Me }) {
