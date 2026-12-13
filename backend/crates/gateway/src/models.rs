@@ -48,8 +48,11 @@ pub async fn list_models(
 
 pub(crate) async fn list(state: &GatewayState, key: &KeyContext) -> Result<ModelList, LlmError> {
     let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT m.name, p.name, m.created_at FROM models m JOIN providers p ON p.id = m.provider_id
-         WHERE m.enabled AND p.enabled ORDER BY m.name",
+        // Models with a deployment that can serve them; owned_by is one of its providers
+        "SELECT m.name, min(p.name), m.created_at FROM models m
+         JOIN model_deployments d ON d.model_id = m.id AND d.enabled
+         JOIN providers p ON p.id = d.provider_id AND p.enabled
+         WHERE m.enabled GROUP BY m.id ORDER BY m.name",
     )
     .fetch_all(&state.db)
     .await
