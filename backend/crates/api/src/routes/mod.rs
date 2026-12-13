@@ -81,6 +81,23 @@ mod openapi_dump {
         let doc = super::ApiDoc::openapi().merge_from(ullm_gateway::ApiDoc::openapi());
         std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     }
+
+    /// Swagger mounts at /api/v1/swagger-ui, which overlaps the /api/v1 nest. axum panics on a
+    /// route conflict when the table is built, so this fails here instead of at server startup.
+    #[test]
+    fn swagger_mounts_under_api_v1() {
+        use axum::{Router, routing::get};
+        use utoipa_swagger_ui::SwaggerUi;
+        let v1 = Router::<()>::new().route("/health", get(|| async {}));
+        let app: Router<()> =
+            Router::new()
+                .nest("/api/v1", v1)
+                .merge(SwaggerUi::new("/api/v1/swagger-ui").url(
+                    "/api/v1/api-docs/openapi.json",
+                    super::ApiDoc::openapi().merge_from(ullm_gateway::ApiDoc::openapi()),
+                ));
+        let _ = app.into_make_service();
+    }
 }
 
 struct SecuritySchemes;
@@ -185,8 +202,8 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .nest("/api/v1", v1)
         .with_state(state)
         .merge(ullm_gateway::router(gateway))
-        .merge(SwaggerUi::new("/swagger-ui").url(
-            "/api-docs/openapi.json",
+        .merge(SwaggerUi::new("/api/v1/swagger-ui").url(
+            "/api/v1/api-docs/openapi.json",
             ApiDoc::openapi().merge_from(ullm_gateway::ApiDoc::openapi()),
         ))
 }
