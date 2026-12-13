@@ -38,7 +38,7 @@ use crate::{auth::session, state::AppState};
         keys::list_keys, keys::create_key, keys::update_key, keys::delete_key,
         keys::block_key, keys::unblock_key, keys::regenerate_key,
         providers::list_providers, providers::create_provider, providers::update_provider,
-        providers::delete_provider,
+        providers::delete_provider, providers::test_provider,
         guardrails::list_guardrails, guardrails::create_guardrail, guardrails::update_guardrail,
         guardrails::delete_guardrail,
         playground::models, playground::chat,
@@ -146,6 +146,10 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route(
             "/providers/{id}",
             patch(providers::update_provider).delete(providers::delete_provider),
+        )
+        .route(
+            "/providers/{id}/test",
+            post(providers::test_provider).layer(Extension(gateway.clone())),
         )
         .route(
             "/models",

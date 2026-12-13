@@ -14,6 +14,13 @@ pub struct LlmError {
     pub message: String,
 }
 
+/// The message in a provider's error reply; Bedrock puts it at the top level
+pub fn upstream_message(body: &str) -> Option<String> {
+    let v = serde_json::from_str::<Value>(body).ok()?;
+    let m = v["error"]["message"].as_str().or(v["message"].as_str());
+    m.map(str::to_string)
+}
+
 impl LlmError {
     fn new(
         status: StatusCode,
@@ -119,13 +126,7 @@ impl LlmError {
     /// A provider's error, in our format. A provider 401/403 means our provider key is wrong:
     /// the caller gets a 502 without the provider's text, which can echo part of that key.
     pub fn from_upstream(status: u16, body: &str) -> Self {
-        let message = serde_json::from_str::<Value>(body)
-            .ok()
-            .and_then(|v| {
-                // Bedrock puts the message at the top level
-                let m = v["error"]["message"].as_str().or(v["message"].as_str());
-                m.map(str::to_string)
-            })
+        let message = upstream_message(body)
             .unwrap_or_else(|| format!("The provider returned HTTP {status}"));
         match status {
             401 | 403 => Self::new(

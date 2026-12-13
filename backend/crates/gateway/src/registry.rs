@@ -96,7 +96,37 @@ pub async fn find(
     .fetch_all(db)
     .await
     .map_err(LlmError::internal)?;
+    Ok(Some(Resolved {
+        fallbacks: model.fallbacks,
+        deployments: unseal(secrets, rows)?,
+    }))
+}
 
+/// Every model on provider `id`, once per upstream name, enabled or not: for its connection test
+pub async fn on_provider(
+    db: &PgPool,
+    secrets: &SecretBox,
+    id: i64,
+) -> Result<Vec<Deployment>, LlmError> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT DISTINCT ON (d.upstream_model) d.id AS deployment_id, m.name AS model,
+                p.name AS provider, p.kind, p.base_url, p.api_key_encrypted, d.upstream_model,
+                d.weight, m.input_cost_per_mtok, m.output_cost_per_mtok
+         FROM model_deployments d
+         JOIN models m ON m.id = d.model_id
+         JOIN providers p ON p.id = d.provider_id
+         WHERE p.id = $1
+         ORDER BY d.upstream_model, d.id",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+    .map_err(LlmError::internal)?;
+    unseal(secrets, rows)
+}
+
+/// Rows with their provider's key decrypted
+fn unseal(secrets: &SecretBox, rows: Vec<Row>) -> Result<Vec<Deployment>, LlmError> {
     let mut deployments = Vec::with_capacity(rows.len());
     for r in rows {
         let api_key = match &r.api_key_encrypted {
@@ -121,10 +151,7 @@ pub async fn find(
             output_cost_per_mtok: r.output_cost_per_mtok,
         });
     }
-    Ok(Some(Resolved {
-        fallbacks: model.fallbacks,
-        deployments,
-    }))
+    Ok(deployments)
 }
 
 /// Order the deployments to try: a weight-biased random primary first, then the rest. The

@@ -81,6 +81,13 @@ impl GatewayState {
     }
 }
 
+pub use gateway::ModelCheck;
+
+/// Tests every model on provider `id` with a tiny real request; `Err` = the test couldn't run
+pub async fn test_provider(state: &GatewayState, id: i64) -> Result<Vec<ModelCheck>, String> {
+    state.llm.test_provider(id).await.map_err(|e| e.message)
+}
+
 /// The gateway's routes with their state applied, ready to merge into any server.
 pub fn router(state: GatewayState) -> Router {
     Router::new()

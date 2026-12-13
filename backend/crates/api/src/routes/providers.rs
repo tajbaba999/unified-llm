@@ -1,5 +1,5 @@
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State},
     http::StatusCode,
 };
@@ -10,6 +10,7 @@ use ullm_core::{
     error::{AppError, AppResult},
     permissions::Permission,
 };
+use ullm_gateway::{GatewayState, ModelCheck};
 
 use crate::{
     audit,
@@ -228,4 +229,30 @@ mod tests {
         assert!(last4(r#"{"client_email":"gw@p.iam"}"#).is_err());
         assert!(last4("{not json").is_err());
     }
+}
+
+/// Test a provider: a tiny real request to each model on it, so a bad key, base URL or model
+/// name shows before callers hit it. A few tokens per model; not logged or charged to anyone.
+#[utoipa::path(post, path = "/api/v1/providers/{id}/test", tag = "providers",
+    params(("id" = i64, Path)),
+    responses((status = 200, body = Vec<ModelCheck>, description = "One result per model; empty when no model uses the provider"),
+              (status = 403, description = "Needs `settings:write`"), (status = 404, description = "No such provider")))]
+pub async fn test_provider(
+    State(db): State<PgPool>,
+    Extension(gw): Extension<GatewayState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Vec<ModelCheck>>> {
+    p.require(Permission::SettingsWrite)?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&db)
+        .await?;
+    if !exists {
+        return Err(AppError::NotFound);
+    }
+    ullm_gateway::test_provider(&gw, id)
+        .await
+        .map(Json)
+        .map_err(AppError::Internal)
 }

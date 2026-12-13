@@ -445,6 +445,26 @@ export interface paths {
         patch: operations["update_provider"];
         trace?: never;
     };
+    "/api/v1/providers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a provider: a tiny real request to each model on it, so a bad key, base URL or model
+         *     name shows before callers hit it. A few tokens per model; not logged or charged to anyone.
+         */
+        post: operations["test_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams": {
         parameters: {
             query?: never;
@@ -1144,6 +1164,15 @@ export interface components {
             object: string;
             /** @description The provider's name */
             owned_by: string;
+        };
+        /** @description One model's connection test */
+        ModelCheck: {
+            /** @description What went wrong, as the provider said it; null = it answered */
+            error?: string | null;
+            /** Format: int64 */
+            latency_ms: number;
+            /** @description The provider's name for the model */
+            model: string;
         };
         /** @description OpenAI-compatible model list */
         ModelList: {
@@ -2450,6 +2479,42 @@ export interface operations {
                 };
             };
             /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    test_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One result per model; empty when no model uses the provider */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCheck"][];
+                };
+            };
+            /** @description Needs `settings:write` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such provider */
             404: {
                 headers: {
                     [name: string]: unknown;

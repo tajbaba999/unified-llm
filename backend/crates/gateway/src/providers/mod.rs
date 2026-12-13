@@ -30,6 +30,8 @@ pub struct Failure {
     pub retryable: bool,
     /// From the provider's `Retry-After` header
     pub retry_after: Option<Duration>,
+    /// What the provider (or the network) said, for admins; callers get `error`
+    pub detail: Option<String>,
 }
 
 impl Failure {
@@ -38,6 +40,7 @@ impl Failure {
             error,
             retryable: false,
             retry_after: None,
+            detail: None,
         }
     }
 
@@ -48,10 +51,18 @@ impl Failure {
         } else {
             "Could not reach the provider"
         };
+        // reqwest's own message leaves out why, e.g. "Connection refused"
+        let mut detail = e.to_string();
+        let mut source = std::error::Error::source(&e);
+        while let Some(s) = source {
+            detail = format!("{detail}: {s}");
+            source = s.source();
+        }
         Self {
             error: LlmError::unavailable(message),
             retryable: true,
             retry_after: None,
+            detail: Some(detail),
         }
     }
 }
@@ -335,6 +346,22 @@ fn form(parts: &[Part], model: &str) -> Result<Form, Failure> {
     Ok(form)
 }
 
+/// The Providers page's connection test: one tiny real request, so a bad key, URL or model
+/// name shows up before callers hit it. `Err` is what went wrong, as the provider said it.
+pub async fn check(http: &Client, d: &Deployment, timeout: Duration) -> Result<(), String> {
+    // ponytail: embedding models told by name; speech, image and rerank models fail a chat
+    let result = if d.upstream_model.contains("embed") {
+        let payload = Payload::Json(json!({ "input": "test" }));
+        forward(http, d, &EMBEDDINGS, &payload, &HeaderMap::new(), timeout)
+            .await
+            .map(drop)
+    } else {
+        let req = json!({ "messages": [{ "role": "user", "content": "Reply with OK." }] });
+        chat(http, d, &req, false, timeout).await.map(drop)
+    };
+    result.map_err(|f| f.detail.unwrap_or(f.error.message))
+}
+
 /// Sends one request; a non-2xx reply becomes a `Failure`, retryable when it's temporary.
 async fn send(
     d: &Deployment,
@@ -360,10 +387,13 @@ async fn send(
         .map(Duration::from_secs);
     let body = resp.text().await.unwrap_or_default();
     tracing::warn!(provider = %d.provider, %status, "provider error: {body}");
+    let said =
+        crate::error::upstream_message(&body).unwrap_or_else(|| body.chars().take(300).collect());
     Err(Failure {
         error: LlmError::from_upstream(status.as_u16(), &body),
         retryable: status == 408 || status == 429 || status.is_server_error(),
         retry_after,
+        detail: Some(format!("HTTP {status}: {said}")),
     })
 }
 
@@ -648,5 +678,62 @@ mod tests {
             (req.model().as_deref(), req.streaming()),
             (Some("m"), false)
         );
+    }
+
+    #[tokio::test]
+    async fn checks_say_what_the_provider_said() {
+        use axum::{Json, Router, http::StatusCode, routing::post};
+        let chat = |Json(req): Json<Value>| async move {
+            match req["model"].as_str().unwrap_or_default() {
+                "gpt-ok" => (
+                    StatusCode::OK,
+                    Json(json!({ "choices": [{ "message": { "content": "OK" } }] })),
+                ),
+                "gpt-locked" => (
+                    StatusCode::FORBIDDEN,
+                    Json(
+                        json!({ "message": "You don't have access to the model with the specified model ID." }),
+                    ),
+                ),
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": { "message": "This is not a chat model" } })),
+                ),
+            }
+        };
+        let app = Router::new().route("/chat/completions", post(chat)).route(
+            "/embeddings",
+            post(|| async { Json(json!({ "data": [{ "embedding": [0.1] }] })) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let check = |model: &str, base: &str| {
+            let d = Deployment {
+                kind: ProviderKind::OpenAiCompatible,
+                base_url: base.into(),
+                upstream_model: model.into(),
+                ..deployment(ProviderKind::OpenAiCompatible)
+            };
+            async move { super::check(&Client::new(), &d, Duration::from_secs(5)).await }
+        };
+
+        assert_eq!(check("gpt-ok", &url).await, Ok(()));
+        // Embedding models get an embeddings request, not a chat
+        assert_eq!(check("text-embedding-3-small", &url).await, Ok(()));
+        // The provider's own words, not the "ask an admin" message callers get
+        let locked = check("gpt-locked", &url).await.unwrap_err();
+        assert!(
+            locked.contains("403") && locked.contains("don't have access"),
+            "{locked}"
+        );
+        let typo = check("gpt-typo", &url).await.unwrap_err();
+        assert!(
+            typo.contains("404") && typo.contains("not a chat model"),
+            "{typo}"
+        );
+        // Nothing listening: why it couldn't connect
+        let down = check("gpt-ok", "http://127.0.0.1:1").await.unwrap_err();
+        assert!(down.to_lowercase().contains("connect"), "{down}");
     }
 }
