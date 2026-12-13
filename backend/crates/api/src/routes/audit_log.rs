@@ -18,7 +18,7 @@ pub struct AuditQuery {
     pub before: Option<i64>,
     /// Page size (1–200, default 50)
     pub limit: Option<i64>,
-    /// Only changes to one kind of thing: key, team, user, model, deployment or provider
+    /// Only one kind of action: key, team, user, model, deployment, provider or auth (sign-ins)
     pub kind: Option<String>,
 }
 
@@ -27,12 +27,12 @@ pub struct AuditQuery {
 pub struct AuditEntry {
     pub id: i64,
     pub created_at: DateTime<Utc>,
-    /// "user:<id>" or "master_key"
+    /// "user:<id>", "master_key", or "anonymous" for failed sign-ins
     pub actor: String,
     pub actor_email: Option<String>,
     /// e.g. "key.create", "team.member_add"
     pub action: String,
-    /// e.g. "key:12"
+    /// e.g. "key:12", or "email:<address>" for a failed sign-in with no matching account
     pub target: String,
     pub target_name: Option<String>,
     /// The request's fields as recorded; null means the field wasn't sent
@@ -77,6 +77,7 @@ pub async fn list(
                     WHEN 'user' THEN (SELECT email FROM users WHERE id = t.id)
                     WHEN 'model' THEN (SELECT name FROM models WHERE id = t.id)
                     WHEN 'provider' THEN (SELECT name FROM providers WHERE id = t.id)
+                    WHEN 'email' THEN substring(a.target FROM 7)
                     -- A deployment is named after its model
                     WHEN 'deployment' THEN
                         (SELECT name FROM models WHERE id = (a.details->>'model_id')::int8)
@@ -86,7 +87,7 @@ pub async fn list(
                              substring(a.target FROM '^[a-z_]+:([0-9]+)$')::int8 AS id) t
          LEFT JOIN users u ON u.id = substring(a.actor FROM '^user:([0-9]+)')::int
          WHERE ($1::int8 IS NULL OR a.id < $1)
-           AND ($2::text IS NULL OR t.kind = $2)
+           AND ($2::text IS NULL OR split_part(a.action, '.', 1) = $2)
          ORDER BY a.id DESC
          LIMIT $3",
     )

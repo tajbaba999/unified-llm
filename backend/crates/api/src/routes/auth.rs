@@ -4,10 +4,12 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
+use serde_json::json;
 use sqlx::PgPool;
 use ullm_core::error::{AppError, AppResult};
 
 use crate::{
+    audit,
     auth::{Principal, password, session},
     models::{ChangePassword, LoginRequest, Me, MyTeam},
     state::AppState,
@@ -34,9 +36,21 @@ pub async fn login(
     let ok = password::verify(&body.password, hash.as_deref());
     let Some(user_id) = id.filter(|_| ok) else {
         state.login_limiter.failed(&email).await;
+        // No account to point at: keep the email tried, capped at the longest valid email
+        let (target, reason) = match id {
+            Some(id) => (format!("user:{id}"), "wrong_password"),
+            None => (
+                format!("email:{}", email.chars().take(254).collect::<String>()),
+                "no_active_account",
+            ),
+        };
+        let details = json!({ "reason": reason });
+        audit::record_as(&state.db, "anonymous", "auth.login_failed", target, details).await;
         return Err(AppError::Unauthorized);
     };
     state.login_limiter.succeeded(&email).await;
+    let me = format!("user:{user_id}");
+    audit::record_as(&state.db, &me, "auth.login", me.clone(), json!({})).await;
 
     let token = session::create(&state.db, user_id).await?;
     Ok((
@@ -137,5 +151,13 @@ pub async fn change_password(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    audit::record(
+        &db,
+        &p,
+        "auth.password_change",
+        format!("user:{id}"),
+        json!({}),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }

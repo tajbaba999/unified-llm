@@ -593,7 +593,7 @@ export interface components {
         AuditEntry: {
             /** @description e.g. "key.create", "team.member_add" */
             action: string;
-            /** @description "user:<id>" or "master_key" */
+            /** @description "user:<id>", "master_key", or "anonymous" for failed sign-ins */
             actor: string;
             actor_email?: string | null;
             /** Format: date-time */
@@ -602,7 +602,7 @@ export interface components {
             details: Record<string, never>;
             /** Format: int64 */
             id: number;
-            /** @description e.g. "key:12" */
+            /** @description e.g. "key:12", or "email:<address>" for a failed sign-in with no matching account */
             target: string;
             target_name?: string | null;
         };
@@ -1082,7 +1082,7 @@ export interface operations {
                 before?: number;
                 /** @description Page size (1–200, default 50) */
                 limit?: number;
-                /** @description Only changes to one kind of thing: key, team, user, model, deployment or provider */
+                /** @description Only one kind of action: key, team, user, model, deployment, provider or auth (sign-ins) */
                 kind?: string;
             };
             header?: never;
