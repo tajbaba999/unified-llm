@@ -17,6 +17,9 @@ pub struct KeyContext {
     pub team_id: Option<i64>,
     key_models: Vec<String>,
     team_models: Vec<String>,
+    /// The request's end user and tags (see `events::attribution`), set by the handler
+    pub end_user: Option<String>,
+    pub tags: Vec<String>,
 }
 
 impl KeyContext {
@@ -27,6 +30,8 @@ impl KeyContext {
             team_id: None,
             key_models: vec![],
             team_models: vec![],
+            end_user: None,
+            tags: vec![],
         }
     }
 
@@ -133,6 +138,8 @@ impl KeyRow {
             team_id: self.team_id,
             key_models: self.models,
             team_models: self.team_models.unwrap_or_default(),
+            end_user: None,
+            tags: vec![],
         }
     }
 }
@@ -220,6 +227,8 @@ mod tests {
             team_id: None,
             key_models: key.iter().map(|s| s.to_string()).collect(),
             team_models: team.iter().map(|s| s.to_string()).collect(),
+            end_user: None,
+            tags: vec![],
         }
     }
 

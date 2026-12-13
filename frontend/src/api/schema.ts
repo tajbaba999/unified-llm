@@ -362,7 +362,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Usage analytics from `request_events`: totals, a daily series, and a per-model breakdown.
+         * Usage analytics from `request_events`: totals, a daily series, and breakdowns by model,
+         *     end user and tag.
          *     With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
          */
         get: operations["analytics"];
@@ -481,7 +482,11 @@ export interface components {
             user_id: number;
         };
         Analytics: {
+            /** @description Top 20 by spend, from each request's `user` field */
+            by_end_user: components["schemas"]["GroupUsage"][];
             by_model: components["schemas"]["ModelUsage"][];
+            /** @description Top 20 by spend, from `metadata.tags`. A request with several tags counts under each. */
+            by_tag: components["schemas"]["GroupUsage"][];
             daily: components["schemas"]["DailyPoint"][];
             totals: components["schemas"]["Totals"];
         };
@@ -565,6 +570,16 @@ export interface components {
              * @description Relative share of traffic in the weighted-random pick
              */
             weight: number;
+        };
+        /** @description Usage for one end user or one tag */
+        GroupUsage: {
+            /** Format: double */
+            cost_usd: number;
+            name: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            tokens: number;
         };
         Health: {
             /** @example up */

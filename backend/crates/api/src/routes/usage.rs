@@ -45,17 +45,31 @@ pub struct ModelUsage {
     pub cost_usd: f64,
 }
 
+/// Usage for one end user or one tag
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct GroupUsage {
+    pub name: String,
+    pub requests: i64,
+    pub tokens: i64,
+    pub cost_usd: f64,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Analytics {
     pub totals: Totals,
     pub daily: Vec<DailyPoint>,
     pub by_model: Vec<ModelUsage>,
+    /// Top 20 by spend, from each request's `user` field
+    pub by_end_user: Vec<GroupUsage>,
+    /// Top 20 by spend, from `metadata.tags`. A request with several tags counts under each.
+    pub by_tag: Vec<GroupUsage>,
 }
 
 const WINDOW: &str = "created_at >= now() - make_interval(days => $1) \
                       AND ($2::int IS NULL OR user_id = $2)";
 
-/// Usage analytics from `request_events`: totals, a daily series, and a per-model breakdown.
+/// Usage analytics from `request_events`: totals, a daily series, and breakdowns by model,
+/// end user and tag.
 /// With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
 #[utoipa::path(get, path = "/api/v1/usage/analytics", tag = "usage",
     params(Range),
@@ -113,9 +127,37 @@ pub async fn analytics(
     .fetch_all(&db)
     .await?;
 
+    let by_end_user = sqlx::query_as::<_, GroupUsage>(&format!(
+        "SELECT end_user AS name,
+                count(*)::int8 AS requests,
+                COALESCE(sum(prompt_tokens + completion_tokens), 0)::int8 AS tokens,
+                COALESCE(sum(cost_usd), 0)::float8 AS cost_usd
+         FROM request_events WHERE {WINDOW} AND end_user IS NOT NULL
+         GROUP BY end_user ORDER BY cost_usd DESC, requests DESC LIMIT 20"
+    ))
+    .bind(days)
+    .bind(scope)
+    .fetch_all(&db)
+    .await?;
+
+    let by_tag = sqlx::query_as::<_, GroupUsage>(&format!(
+        "SELECT tag AS name,
+                count(*)::int8 AS requests,
+                COALESCE(sum(prompt_tokens + completion_tokens), 0)::int8 AS tokens,
+                COALESCE(sum(cost_usd), 0)::float8 AS cost_usd
+         FROM request_events CROSS JOIN LATERAL unnest(tags) AS tag WHERE {WINDOW}
+         GROUP BY tag ORDER BY cost_usd DESC, requests DESC LIMIT 20"
+    ))
+    .bind(days)
+    .bind(scope)
+    .fetch_all(&db)
+    .await?;
+
     Ok(Json(Analytics {
         totals,
         daily,
         by_model,
+        by_end_user,
+        by_tag,
     }))
 }
