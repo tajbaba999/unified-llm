@@ -82,6 +82,12 @@ Bringing your own Redis/DB? Set `REDIS_URL` / `DATABASE_URL` and drop the matchi
 Point any OpenAI or Anthropic SDK at the gateway and swap the API key for a Unified LLM key
 (`sk-ullm-…`, created in the dashboard). In production it's the same, under your own domain.
 
+> **Why the OpenAI example has `/v1` but the Anthropic one doesn't:** both requests reach
+> `/v1/...` on the gateway — each SDK just splits that differently. The OpenAI SDK bakes `/v1`
+> into `base_url` and appends `/chat/completions`; the Anthropic SDK takes a bare host and appends
+> `/v1/messages` itself. Each example simply mirrors that SDK's own default, so you only change the
+> host.
+
 **cURL**
 ```bash
 curl http://localhost:8000/v1/chat/completions \
@@ -133,19 +139,6 @@ The dashboard at http://localhost:3000 is where you run the proxy day to day:
 - **Providers / Models** — add a provider key, **Test** it in one click, enable models.
 - **Usage / Logs** — charts and per-request detail (with guardrail masking applied).
 - **Playground** — try a model live.
-
-### 🧪 Demo / seed data
-
-Populate a database with demo users, teams, keys and ~800 fake requests so every chart and the
-Logs page look alive:
-
-```bash
-psql "$DATABASE_URL" -f backend/scripts/demo_seed.sql
-```
-
-Creates 7 login users (all password `Password123!`), two teams (shared pool + per-member caps) and
-usable API keys. Idempotent, and it only touches its own rows. Throwaway data — don't reuse the
-credentials.
 
 ---
 
