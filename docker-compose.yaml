@@ -50,6 +50,16 @@ services:
       LLM_CACHE_TTL_SECS: ${LLM_CACHE_TTL_SECS:-0} # response cache; 0 = off
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-} # Slack webhook for budget alerts; unset = log only
       REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-} # unset = keep request logs forever
+      # Logging integrations (Langfuse, Datadog, OpenTelemetry); all unset = off. See backend/.env.example
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      DD_API_KEY: ${DD_API_KEY:-}
+      DD_SITE: ${DD_SITE:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
+      LOG_MESSAGES: ${LOG_MESSAGES:-}
       # Single sign-on (OIDC); unset SSO_ISSUER = off. See backend/.env.example
       SSO_ISSUER: ${SSO_ISSUER:-}
       SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}

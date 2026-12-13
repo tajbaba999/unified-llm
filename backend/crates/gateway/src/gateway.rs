@@ -26,6 +26,7 @@ use crate::{
     cache::{self, Cache, Control},
     error::LlmError,
     events,
+    export::{self, Entry, Exporter},
     limits::{InFlight, RateLimiter},
     metrics::Metrics,
     providers::{self, Api, Failure, Payload, Upstream, anthropic, bedrock},
@@ -47,6 +48,8 @@ pub struct Gateway {
     cooldown_secs: i64,
     timeout: Duration,
     cache: Cache,
+    /// Logging integrations (Langfuse, Datadog, OpenTelemetry), when any are set up
+    export: Option<Arc<Exporter>>,
 }
 
 /// Everything needed to record a finished request, owned so it can move into a stream that
@@ -63,6 +66,9 @@ struct Recorder {
     tags: Vec<String>,
     /// Holds the key's parallel-request slot until the response (or stream) is done
     _in_flight: Option<Arc<InFlight>>,
+    export: Option<Arc<Exporter>>,
+    /// The API and the request, as logging integrations get them
+    input: Option<Arc<(String, Value)>>,
 }
 
 impl Recorder {
@@ -77,7 +83,21 @@ impl Recorder {
             end_user: key.end_user.clone(),
             tags: key.tags.clone(),
             _in_flight: key.in_flight.clone(),
+            export: gw.export.clone(),
+            input: None,
         }
+    }
+
+    /// Keeps the request for logging integrations, when any are set up
+    fn with_input(mut self, api: &str, input: impl FnOnce() -> Value) -> Self {
+        if let Some(export) = &self.export {
+            self.input = Some(Arc::new((api.to_string(), export.prepare(input()))));
+        }
+        self
+    }
+
+    fn logs(&self) -> bool {
+        self.export.is_some()
     }
 
     /// `metric_model` is the catalog name (bounded) for Prometheus labels; `event_model` is the
@@ -96,6 +116,8 @@ impl Recorder {
         out_cost: Option<f64>,
         latency_ms: u64,
         streaming: bool,
+        // The reply for logging integrations (`null` if they're off), or what went wrong
+        result: Result<Value, &str>,
     ) {
         let cost = spend::cost(in_cost, out_cost, prompt, completion);
         spend::record_ids(
@@ -143,6 +165,38 @@ impl Recorder {
                 tags: &self.tags,
             },
         );
+
+        if let Some(export) = &self.export {
+            let (output, error) = match result {
+                Ok(output) => (export.prepare(output), None),
+                Err(e) => (Value::Null, Some(e.to_string())),
+            };
+            let (api, input) = self.input.as_deref().cloned().unwrap_or_default();
+            let ids = ullm_core::tokens::random_token();
+            export.send(Entry {
+                id: ids[..32].into(),
+                span: ids[32..48].into(),
+                api,
+                model: event_model.into(),
+                provider: provider.into(),
+                status: status.into(),
+                status_code,
+                prompt_tokens: prompt,
+                completion_tokens: completion,
+                cost_usd: cost,
+                latency_ms,
+                streaming,
+                key_id: self.key_id,
+                user_id: self.user_id,
+                team_id: self.team_id,
+                end_user: self.end_user.clone(),
+                tags: self.tags.clone(),
+                input,
+                output,
+                error,
+                end: chrono::Utc::now(),
+            });
+        }
     }
 
     /// A failed request (no tokens, no cost). `metric_model` is "unknown" when the requested
@@ -154,6 +208,7 @@ impl Recorder {
         provider: &str,
         status: StatusCode,
         latency_ms: u64,
+        error: &str,
     ) {
         let code = status.as_u16();
         self.record(
@@ -168,6 +223,7 @@ impl Recorder {
             None,
             latency_ms,
             false,
+            Err(error),
         );
     }
 }
@@ -203,6 +259,7 @@ impl Gateway {
             cooldown_secs: env_u64("LLM_COOLDOWN_SECS", 30) as i64,
             timeout,
             cache: Cache::new(redis, env_u64("LLM_CACHE_TTL_SECS", 0)),
+            export: Exporter::from_env().map(Arc::new),
         }
     }
 
@@ -243,7 +300,8 @@ impl Gateway {
         let model = payload
             .model()
             .ok_or_else(|| LlmError::invalid_request("`model` is required"))?;
-        let (rec, payload) = (&Recorder::new(self, key), &payload);
+        let rec = Recorder::new(self, key).with_input(api.path, || payload.for_log());
+        let (rec, payload) = (&rec, &payload);
         self.route(&model, key, rec, started, |d| async move {
             let resp =
                 providers::forward(&self.http, &d, api, payload, headers, self.timeout).await?;
@@ -261,8 +319,9 @@ impl Gateway {
         key: &KeyContext,
     ) -> Result<Value, LlmError> {
         let started = Instant::now();
-        let rec = &Recorder::new(self, key);
-        let payload = &Payload::Json(json!({ "model": model, "input": texts }));
+        let body = json!({ "model": model, "input": texts });
+        let rec = &Recorder::new(self, key).with_input("moderations", || body.clone());
+        let payload = &Payload::Json(body);
         let none = &HeaderMap::new();
         let api = &providers::MODERATIONS;
         let resp = self
@@ -284,9 +343,12 @@ impl Gateway {
         serde_json::from_slice(&body).map_err(LlmError::internal)
     }
 
-    /// A request a guardrail refused, for the Logs page
-    pub(crate) fn refused(&self, key: &KeyContext, model: &str, status: StatusCode) {
-        Recorder::new(self, key).fail(model, "unknown", "-", status, 0);
+    /// A request a guardrail refused, for the Logs page and logging integrations
+    pub(crate) fn refused(&self, key: &KeyContext, req: &Value, error: &LlmError) {
+        let model = req["model"].as_str().unwrap_or_default();
+        Recorder::new(self, key)
+            .with_input("guardrails", || req.clone())
+            .fail(model, "unknown", "-", error.status, 0, &error.message);
     }
 
     /// Serves a stored response, or calls `call` and stores what it returns.
@@ -315,7 +377,17 @@ impl Gateway {
             && self.still_enabled(&model).await
         {
             // No provider call: no cost, and no tokens against TPM
-            Recorder::new(self, key).record(
+            let api = if endpoint == "chat" {
+                "chat/completions"
+            } else {
+                endpoint
+            };
+            let rec = Recorder::new(self, key).with_input(api, || req.clone());
+            let output = match rec.logs() {
+                true => serde_json::from_slice(&body).unwrap_or_default(),
+                false => Value::Null,
+            };
+            rec.record(
                 &model,
                 &model,
                 "cache",
@@ -327,6 +399,7 @@ impl Gateway {
                 None,
                 elapsed_ms(started),
                 false,
+                Ok(output),
             );
             return Ok(cache::hit(body));
         }
@@ -384,6 +457,7 @@ impl Gateway {
             req["stream_options"] = json!({ "include_usage": true });
         }
 
+        let rec = rec.with_input("chat/completions", || req.clone());
         let (rec, req) = (&rec, &req);
         self.route(&model, key, rec, started, |d| async move {
             let upstream = providers::chat(&self.http, &d, req, stream, self.timeout).await?;
@@ -415,7 +489,14 @@ impl Gateway {
             // Not allowed, or its per-model budget is used up
             if let Err(e) = key.may_use(&name) {
                 if is_first {
-                    rec.fail(&name, "unknown", "-", e.status, elapsed_ms(started));
+                    rec.fail(
+                        &name,
+                        "unknown",
+                        "-",
+                        e.status,
+                        elapsed_ms(started),
+                        &e.message,
+                    );
                     return Err(e);
                 }
                 tracing::warn!("skipping fallback {name}: {}", e.message);
@@ -423,14 +504,16 @@ impl Gateway {
             }
             let Some(resolved) = registry::find(&self.db, &self.secrets, &name).await? else {
                 if is_first {
+                    let e = LlmError::model_not_found(&name);
                     rec.fail(
                         &name,
                         "unknown",
                         "-",
-                        StatusCode::NOT_FOUND,
+                        e.status,
                         elapsed_ms(started),
+                        &e.message,
                     );
-                    return Err(LlmError::model_not_found(&name));
+                    return Err(e);
                 }
                 tracing::warn!("skipping fallback {name}: not configured or disabled");
                 continue;
@@ -475,6 +558,7 @@ impl Gateway {
                                 &d.provider,
                                 error.status,
                                 elapsed_ms(started),
+                                &error.message,
                             );
                             return Err(error);
                         }
@@ -487,7 +571,14 @@ impl Gateway {
         }
         let err =
             last_err.unwrap_or_else(|| LlmError::unavailable("No provider could serve this model"));
-        rec.fail(model, model, "-", err.status, elapsed_ms(started));
+        rec.fail(
+            model,
+            model,
+            "-",
+            err.status,
+            elapsed_ms(started),
+            &err.message,
+        );
         Err(err)
     }
 }
@@ -511,9 +602,10 @@ async fn relay(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     // Owned, so a stream can record once it ends
+    let logs = rec.logs();
     let (rec, model, provider) = (rec.clone(), d.model.clone(), d.provider.clone());
     let (in_cost, out_cost) = (d.input_cost_per_mtok, d.output_cost_per_mtok);
-    let record = move |(p, c): (u64, u64), streaming| {
+    let record = move |(p, c): (u64, u64), streaming, output: Value| {
         rec.record(
             &model,
             &model,
@@ -526,6 +618,7 @@ async fn relay(
             out_cost,
             elapsed_ms(started),
             streaming,
+            Ok(output),
         )
     };
     if ct.starts_with("application/json") {
@@ -533,9 +626,12 @@ async fn relay(
         if body.get("model").is_some() {
             body["model"] = json!(d.model);
         }
-        record(spend::tokens(&body["usage"]), false);
+        let output = if logs { body.clone() } else { Value::Null };
+        record(spend::tokens(&body["usage"]), false, output);
         return Ok(Json(body).into_response());
     }
+    // Audio and the like are logged by type only
+    let kind = json!(format!("[{ct}]"));
 
     let aws_stream = ct.starts_with("application/vnd.amazon.eventstream");
     let streaming = aws_stream || ct.starts_with("text/event-stream");
@@ -545,6 +641,8 @@ async fn relay(
     };
     let usage = Arc::new(Mutex::new((0u64, 0u64)));
     let seen = usage.clone();
+    let text = Arc::new(Mutex::new(String::new()));
+    let heard = text.clone();
     let bytes = match aws_stream {
         true => bedrock::to_sse(Box::pin(resp.bytes_stream())).boxed(),
         false => resp.bytes_stream().boxed(),
@@ -561,13 +659,25 @@ async fn relay(
                 let (p, c) = spend::tokens(u);
                 *total = (total.0.max(p), total.1.max(c));
             }
+            if logs && let Some(t) = export::stream_text(&v) {
+                heard.lock().unwrap_or_else(|e| e.into_inner()).push_str(t);
+            }
         })
         .boxed()
     } else {
         bytes.boxed()
     };
     let body = body.chain(stream::once(async move {
-        record(*usage.lock().unwrap_or_else(|e| e.into_inner()), streaming);
+        let output = match (logs, streaming) {
+            (false, _) => Value::Null,
+            (true, true) => export::assistant(&text.lock().unwrap_or_else(|e| e.into_inner())),
+            (true, false) => kind,
+        };
+        record(
+            *usage.lock().unwrap_or_else(|e| e.into_inner()),
+            streaming,
+            output,
+        );
         Ok(Bytes::new())
     }));
     let mut out = Response::builder().header("x-ullm-model", d.model.as_str());
@@ -594,6 +704,10 @@ fn respond(
             let u = &body["usage"];
             let prompt = u["prompt_tokens"].as_u64().unwrap_or(0);
             let completion = u["completion_tokens"].as_u64().unwrap_or(0);
+            let output = match rec.logs() {
+                true => body["choices"][0]["message"].clone(),
+                false => Value::Null,
+            };
             rec.record(
                 &d.model,
                 &d.model,
@@ -606,6 +720,7 @@ fn respond(
                 d.output_cost_per_mtok,
                 elapsed_ms(started),
                 false,
+                Ok(output),
             );
             Json(body).into_response()
         }
@@ -616,6 +731,13 @@ fn respond(
             let provider = d.provider.clone();
             let in_cost = d.input_cost_per_mtok;
             let out_cost = d.output_cost_per_mtok;
+            // The reply's text, put together for logging integrations
+            let text = rec.logs().then(|| Arc::new(Mutex::new(String::new())));
+            let heard = text.clone();
+            let output = move || match &text {
+                Some(t) => export::assistant(&t.lock().unwrap_or_else(|e| e.into_inner())),
+                None => Value::Null,
+            };
 
             let body = match providers::speaks_anthropic(d) {
                 false => {
@@ -626,6 +748,7 @@ fn respond(
                     let out = sse::events(bytes)
                         .filter_map(move |ev| {
                             let cap = cap.clone();
+                            let heard = heard.clone();
                             async move {
                                 let data = match ev {
                                     Ok(d) => d,
@@ -634,9 +757,14 @@ fn respond(
                                 if data.trim() == "[DONE]" {
                                     return Some(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
                                 }
-                                if let Ok(v) = serde_json::from_str::<Value>(data.trim())
-                                    && !v["usage"].is_null()
+                                let v =
+                                    serde_json::from_str::<Value>(data.trim()).unwrap_or_default();
+                                if let Some(h) = &heard
+                                    && let Some(t) = export::stream_text(&v)
                                 {
+                                    h.lock().unwrap_or_else(|e| e.into_inner()).push_str(t);
+                                }
+                                if !v["usage"].is_null() {
                                     let p = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
                                     let c = v["usage"]["completion_tokens"].as_u64().unwrap_or(0);
                                     *cap.lock().unwrap_or_else(|e| e.into_inner()) = (p, c);
@@ -663,6 +791,7 @@ fn respond(
                                 out_cost,
                                 elapsed_ms(started),
                                 true,
+                                Ok(output()),
                             );
                             Ok::<Bytes, reqwest::Error>(Bytes::new())
                         }));
@@ -682,6 +811,12 @@ fn respond(
                     let conv_end = conv.clone();
                     let chunks = events
                         .flat_map(move |ev| {
+                            if let (Some(h), Ok(ev)) = (&heard, &ev)
+                                && let Ok(v) = serde_json::from_str::<Value>(ev)
+                                && let Some(t) = export::stream_text(&v)
+                            {
+                                h.lock().unwrap_or_else(|e| e.into_inner()).push_str(t);
+                            }
                             let out: Vec<Result<Bytes, reqwest::Error>> = match ev {
                                 Ok(ev) => conv
                                     .lock()
@@ -711,6 +846,7 @@ fn respond(
                                 out_cost,
                                 elapsed_ms(started),
                                 true,
+                                Ok(output()),
                             );
                             Ok::<_, reqwest::Error>(Bytes::from_static(b"data: [DONE]\n\n"))
                         }));
@@ -733,12 +869,12 @@ mod relay_tests {
 
     use super::*;
 
-    const SSE: &str = "event: message_start\n\
+    pub(super) const SSE: &str = "event: message_start\n\
         data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":5,\"output_tokens\":1}}}\n\n\
         event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hi\"}}\n\n\
         event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n";
 
-    fn deployment(url: &str, model: &str) -> Deployment {
+    pub(super) fn deployment(url: &str, model: &str) -> Deployment {
         Deployment {
             deployment_id: 1,
             model: model.into(),
@@ -878,6 +1014,148 @@ mod relay_tests {
         );
         assert!(body.ends_with("data: [DONE]\n\n"));
         assert_eq!(tokens(&gw, "m-chat", "prompt"), "15");
+    }
+}
+
+#[cfg(test)]
+mod logging_tests {
+    use axum::{Router, routing::post};
+
+    use super::*;
+    use crate::providers::bedrock::tests::{chunk, frame};
+
+    const CHAT_SSE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n\
+        data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n\
+        data: [DONE]\n\n";
+
+    #[tokio::test]
+    async fn logs_each_request_with_its_prompt_and_reply() {
+        let app = Router::new()
+            .route("/sse", post(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], relay_tests::SSE) }))
+            .route("/chat-sse", post(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], CHAT_SSE) }))
+            .route("/json", post(|| async {
+                Json(json!({ "content": [{ "type": "text", "text": "hey" }], "usage": { "input_tokens": 3, "output_tokens": 4 } }))
+            }))
+            .route("/aws", post(|| async {
+                let events = [
+                    json!({ "type": "message_start", "message": { "usage": { "input_tokens": 10, "output_tokens": 1 } } }),
+                    json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "hi" } }),
+                    json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 7 } }),
+                    json!({ "type": "message_stop" }),
+                ];
+                let body: Vec<u8> = events.iter().flat_map(|e| frame(&chunk(e))).collect();
+                ([(header::CONTENT_TYPE, "application/vnd.amazon.eventstream")], body)
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(100))
+            .connect_lazy("postgres://localhost:1/none")
+            .unwrap();
+        let secrets = Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap());
+        let mut gw = Gateway::new(db, secrets, Arc::default(), Arc::new(Metrics::new()), None);
+        // Off unless set up: the request isn't even copied
+        assert!(
+            Recorder::new(&gw, &KeyContext::master())
+                .with_input("x", || unreachable!())
+                .input
+                .is_none()
+        );
+
+        let (export, mut logged) = Exporter::channel(true);
+        gw.export = Some(Arc::new(export));
+        let ask = json!({ "model": "m", "messages": [{ "role": "user", "content": "hi there" }] });
+        let rec = Recorder::new(&gw, &KeyContext::master()).with_input("messages", || ask.clone());
+        let call = |path: &str| Client::new().post(format!("{url}{path}")).send();
+        let drain = |r: Response| axum::body::to_bytes(r.into_body(), usize::MAX);
+        let mut next = async || {
+            let wait = tokio::time::timeout(Duration::from_secs(5), logged.recv());
+            wait.await.expect("nothing was logged").unwrap()
+        };
+
+        // A stream passed through: its text put together, with the request and tokens
+        let out = relay(
+            &rec,
+            &relay_tests::deployment(&url, "m-sse"),
+            call("/sse").await.unwrap(),
+            Instant::now(),
+        )
+        .await;
+        drain(out.ok().unwrap()).await.unwrap();
+        let e = next().await;
+        assert_eq!(
+            (e.api.as_str(), e.model.as_str(), e.status.as_str()),
+            ("messages", "m-sse", "success")
+        );
+        assert_eq!(e.input["messages"][0]["content"], "hi there");
+        assert_eq!(e.output, json!({ "role": "assistant", "content": "hi" }));
+        assert_eq!(
+            (e.prompt_tokens, e.completion_tokens, e.streaming),
+            (15, 7, true)
+        );
+        assert_eq!((e.id.len(), e.span.len()), (32, 16));
+
+        // JSON passed through: the reply as it is
+        let out = relay(
+            &rec,
+            &relay_tests::deployment(&url, "m-json"),
+            call("/json").await.unwrap(),
+            Instant::now(),
+        )
+        .await;
+        drain(out.ok().unwrap()).await.unwrap();
+        assert_eq!(next().await.output["content"][0]["text"], "hey");
+
+        // Chat, streamed from an OpenAI-compatible provider and from Claude on Bedrock
+        let out = respond(
+            &rec,
+            &relay_tests::deployment(&url, "m-chat"),
+            Upstream::Stream(call("/chat-sse").await.unwrap()),
+            Instant::now(),
+            false,
+        );
+        drain(out).await.unwrap();
+        assert_eq!(next().await.output["content"], "Hello");
+        let claude = Deployment {
+            kind: ProviderKind::Bedrock,
+            upstream_model: "us.anthropic.claude-x-v1:0".into(),
+            ..relay_tests::deployment(&url, "m-claude")
+        };
+        let out = respond(
+            &rec,
+            &claude,
+            Upstream::Stream(call("/aws").await.unwrap()),
+            Instant::now(),
+            false,
+        );
+        drain(out).await.unwrap();
+        assert_eq!(next().await.output["content"], "hi");
+
+        // Chat JSON: the message
+        let reply = json!({ "choices": [{ "message": { "role": "assistant", "content": "yo" } }] });
+        respond(
+            &rec,
+            &relay_tests::deployment(&url, "m-chat"),
+            Upstream::Json(reply),
+            Instant::now(),
+            false,
+        );
+        assert_eq!(
+            next().await.output,
+            json!({ "role": "assistant", "content": "yo" })
+        );
+
+        // A failure: what went wrong
+        rec.fail("m", "m", "-", StatusCode::BAD_GATEWAY, 5, "upstream broke");
+        let e = next().await;
+        assert_eq!(
+            (e.status.as_str(), e.error.as_deref()),
+            ("error_502", Some("upstream broke"))
+        );
+        assert_eq!(e.output, Value::Null);
     }
 }
 

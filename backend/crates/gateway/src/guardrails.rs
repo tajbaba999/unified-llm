@@ -107,10 +107,9 @@ pub(crate) async fn apply(
         return Ok(());
     }
     let guards: Vec<_> = rows.into_iter().map(|(n, c)| (n, c.0)).collect();
-    let model = req["model"].as_str().unwrap_or_default().to_string();
     let result = run(&guards, req, |m, texts| state.llm.moderate(m, texts, key)).await;
     if let Err(e) = &result {
-        state.llm.refused(key, &model, e.status);
+        state.llm.refused(key, req, e);
     }
     result
 }
