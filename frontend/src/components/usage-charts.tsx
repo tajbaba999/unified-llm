@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
 
 const RANGES = [7, 30, 90] as const;
-export const count = (n: number) => n.toLocaleString();
+const count = (n: number) => n.toLocaleString();
 const shortDay = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
@@ -95,7 +95,7 @@ function errorRate(requests: number, errors: number) {
   return `${((errors / requests) * 100).toFixed(1)}% of requests`;
 }
 
-export function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <Card>
       <CardHeader>
@@ -113,7 +113,7 @@ const PAD = 8;
 
 /** Single-series area chart. Monochrome by design: one hue, encoded by height, so no legend
  *  and no colorblind concern. Native <title> gives per-point hover. */
-export function AreaChart({
+function AreaChart({
   title,
   daily,
   pick,
@@ -189,23 +189,20 @@ export function AreaChart({
   );
 }
 
-/** Top entries by spend (or requests), as a horizontal bar list (magnitude by identity). */
-export function SpendBars({
+/** Top entries by spend, as a horizontal bar list (magnitude by identity). */
+function SpendBars({
   title,
   note,
   rows,
   empty,
-  by = "cost",
 }: {
   title: string;
   note?: string;
   rows: { name: string; requests: number; cost_usd: number }[];
   empty: string;
-  by?: "cost" | "requests";
 }) {
-  const value = (r: (typeof rows)[number]) => (by === "cost" ? r.cost_usd : r.requests);
   // Not Math.max(1, …): spend under $1 would leave every bar a sliver
-  const max = Math.max(...rows.map(value)) || 1;
+  const max = Math.max(...rows.map((r) => r.cost_usd)) || 1;
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -222,15 +219,13 @@ export function SpendBars({
                 <div className="flex items-baseline justify-between gap-3 text-sm">
                   <span className="truncate font-medium">{r.name}</span>
                   <span className="tabular-nums text-muted-foreground">
-                    {by === "cost"
-                      ? formatMoney(r.cost_usd)
-                      : `${count(r.requests)} · ${formatMoney(r.cost_usd)}`}
+                    {formatMoney(r.cost_usd)}
                   </span>
                 </div>
                 <div className="h-2 w-full rounded bg-muted">
                   <div
                     className="h-2 rounded bg-primary"
-                    style={{ width: `${(value(r) / max) * 100}%` }}
+                    style={{ width: `${(r.cost_usd / max) * 100}%` }}
                   />
                 </div>
               </li>

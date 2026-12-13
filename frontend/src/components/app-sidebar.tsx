@@ -7,7 +7,6 @@ import { usePathname } from "next/navigation";
 import {
   Boxes,
   Building2,
-  ChartLine,
   ChevronsUpDown,
   History,
   House,
@@ -60,7 +59,6 @@ type NavItem = {
 const nav: NavItem[] = [
   { title: "Home", href: "/", icon: House },
   { title: "Playground", href: "/playground", icon: MessagesSquare },
-  { title: "Usage", href: "/usage", icon: ChartLine, anyOf: ["usage:read:own"] },
   { title: "Logs", href: "/logs", icon: ScrollText, anyOf: ["usage:read:own"] },
   { title: "API keys", href: "/keys", icon: KeyRound, anyOf: ["keys:read:own", "keys:read:all"] },
   // Team admins and members see their own teams even without the global teams:read.
