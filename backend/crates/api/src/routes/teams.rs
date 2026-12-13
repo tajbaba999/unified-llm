@@ -15,10 +15,12 @@ use crate::{
     auth::{self, Principal},
     budget,
     models::{AddMember, NewTeam, Team, TeamMember, UpdateTeam},
+    routes::guardrails,
 };
 
 const TEAM_COLS: &str = "t.id, t.name, t.models, t.max_budget, t.spend, t.budget_duration, \
-                         t.budget_reset_at, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at";
+                         t.budget_reset_at, t.rpm_limit, t.tpm_limit, t.blocked, t.created_at, \
+                         t.guardrails";
 
 /// Proxy admins, or the team's own team_admins
 async fn require_team_manager(db: &PgPool, p: &Principal, team_id: i64) -> AppResult<()> {
@@ -62,9 +64,11 @@ pub async fn create_team(
         return Err(AppError::BadRequest("A team needs a name".into()));
     }
     let duration = budget::parse(body.budget_duration.as_deref())?;
+    let team_guardrails = body.guardrails.unwrap_or_default();
+    guardrails::check_names(&db, &team_guardrails).await?;
     let sql = format!(
-        "INSERT INTO teams AS t (name, models, max_budget, rpm_limit, tpm_limit, budget_duration, budget_reset_at)
-         VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), now() + NULLIF($6, '')::interval)
+        "INSERT INTO teams AS t (name, models, max_budget, rpm_limit, tpm_limit, budget_duration, budget_reset_at, guardrails)
+         VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), now() + NULLIF($6, '')::interval, $7)
          RETURNING {TEAM_COLS}"
     );
     let team = sqlx::query_as::<_, Team>(&sql)
@@ -74,6 +78,7 @@ pub async fn create_team(
         .bind(body.rpm_limit)
         .bind(body.tpm_limit)
         .bind(duration)
+        .bind(&team_guardrails)
         .fetch_one(&db)
         .await?;
     audit::record(
@@ -81,7 +86,7 @@ pub async fn create_team(
         &p,
         "team.create",
         format!("team:{}", team.id),
-        json!({ "name": name }),
+        json!({ "name": name, "guardrails": team_guardrails }),
     )
     .await;
     Ok((StatusCode::CREATED, Json(team)))
@@ -97,13 +102,18 @@ pub async fn update_team(
     Json(body): Json<UpdateTeam>,
 ) -> AppResult<Json<Team>> {
     p.require(Permission::TeamsWrite)?;
+    if let Some(names) = &body.guardrails {
+        guardrails::check_names(&db, names).await?;
+    }
     let duration = budget::parse(body.budget_duration.as_deref())?;
     let details = json!({ "models": body.models, "max_budget": body.max_budget,
-                          "budget_duration": duration, "blocked": body.blocked });
+                          "budget_duration": duration, "blocked": body.blocked,
+                          "guardrails": body.guardrails });
     let sql = format!(
         "UPDATE teams AS t SET name = COALESCE($2, name), models = COALESCE($3, models),
              max_budget = COALESCE($4, max_budget), rpm_limit = COALESCE($5, rpm_limit),
              tpm_limit = COALESCE($6, tpm_limit), blocked = COALESCE($7, blocked),
+             guardrails = COALESCE($9, guardrails),
              {}
          WHERE id = $1 RETURNING {TEAM_COLS}",
         budget::set_sql(8)
@@ -117,6 +127,7 @@ pub async fn update_team(
         .bind(body.tpm_limit)
         .bind(body.blocked)
         .bind(duration)
+        .bind(&body.guardrails)
         .fetch_optional(&db)
         .await?
         .ok_or(AppError::NotFound)?;

@@ -19,6 +19,7 @@ import { useTeams } from "@/api/queries/teams";
 import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
 import { BudgetResetField } from "@/components/budget-reset-field";
+import { GuardrailPicker } from "@/components/guardrail-picker";
 import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -243,6 +244,7 @@ function CreateKeyDialog() {
   const [days, setDays] = useState("");
   const [parallel, setParallel] = useState("");
   const [modelBudgets, setModelBudgets] = useState("");
+  const [guardrails, setGuardrails] = useState<string[]>([]);
 
   const teamItems = [
     { value: 0, label: "Personal (no team)" },
@@ -263,6 +265,7 @@ function CreateKeyDialog() {
     setDays("");
     setParallel("");
     setModelBudgets("");
+    setGuardrails([]);
     create.reset();
   }
 
@@ -299,6 +302,7 @@ function CreateKeyDialog() {
       return;
     }
     if (Object.keys(mb).length) body.model_max_budget = mb;
+    if (guardrails.length) body.guardrails = guardrails;
     create.mutate(body);
   }
 
@@ -399,6 +403,9 @@ function CreateKeyDialog() {
                 />
               </Field>
               <ModelBudgetsField id="key-model-budgets" value={modelBudgets} onChange={setModelBudgets} />
+              {canWriteAll && (
+                <GuardrailPicker value={guardrails} onChange={setGuardrails} note={KEY_GUARDRAILS_NOTE} />
+              )}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <Field>
                   <FieldLabel htmlFor="key-budget">Budget $</FieldLabel>
@@ -477,7 +484,11 @@ function CreateKeyDialog() {
   );
 }
 
+// Only admins set a key's guardrails, so its owner can't remove them
+const KEY_GUARDRAILS_NOTE = "Besides its team's. Only admins can change these.";
+
 function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
+  const canWriteAll = useCan("keys:write:all");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(apiKey.name);
   const [models, setModels] = useState(apiKey.models.join(", "));
@@ -487,6 +498,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
   const [tpm, setTpm] = useState(apiKey.tpm_limit?.toString() ?? "");
   const [parallel, setParallel] = useState(apiKey.max_parallel_requests?.toString() ?? "");
   const [modelBudgets, setModelBudgets] = useState(formatModelBudgets(apiKey.model_max_budget));
+  const [guardrails, setGuardrails] = useState(apiKey.guardrails);
   const update = useUpdateKey();
 
   function onOpenChange(next: boolean) {
@@ -500,6 +512,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
       setTpm(apiKey.tpm_limit?.toString() ?? "");
       setParallel(apiKey.max_parallel_requests?.toString() ?? "");
       setModelBudgets(formatModelBudgets(apiKey.model_max_budget));
+      setGuardrails(apiKey.guardrails);
       update.reset();
     }
   }
@@ -522,6 +535,7 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
         tpm_limit: optionalNumber(tpm),
         max_parallel_requests: optionalNumber(parallel),
         model_max_budget: mb,
+        ...(canWriteAll && { guardrails }),
       },
       {
         onSuccess: () => {
@@ -566,6 +580,9 @@ function EditKeyDialog({ apiKey }: { apiKey: ApiKey }) {
               value={modelBudgets}
               onChange={setModelBudgets}
             />
+            {canWriteAll && (
+              <GuardrailPicker value={guardrails} onChange={setGuardrails} note={KEY_GUARDRAILS_NOTE} />
+            )}
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="edit-key-budget">Budget $</FieldLabel>

@@ -7,6 +7,7 @@ use ullm_core::{
     llm::ProviderKind,
     permissions::{Permission, Role, TeamRole},
 };
+use ullm_gateway::guardrails::GuardrailConfig;
 use utoipa::ToSchema;
 
 // ---------- auth ----------
@@ -128,6 +129,8 @@ pub struct Team {
     pub tpm_limit: Option<i32>,
     pub blocked: bool,
     pub created_at: DateTime<Utc>,
+    /// Guardrails on every request from the team's keys (names)
+    pub guardrails: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -139,6 +142,8 @@ pub struct NewTeam {
     pub budget_duration: Option<String>,
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
+    /// Guardrail names
+    pub guardrails: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -151,6 +156,8 @@ pub struct UpdateTeam {
     pub rpm_limit: Option<i32>,
     pub tpm_limit: Option<i32>,
     pub blocked: Option<bool>,
+    /// Guardrail names; replaces the list
+    pub guardrails: Option<Vec<String>>,
 }
 
 #[derive(sqlx::FromRow, Serialize, ToSchema)]
@@ -202,6 +209,8 @@ pub struct ApiKey {
     /// Spend per model this budget period
     #[schema(value_type = HashMap<String, f64>)]
     pub model_spend: Json<HashMap<String, f64>>,
+    /// Guardrails on every request with this key (names), besides its team's
+    pub guardrails: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -226,6 +235,8 @@ pub struct NewApiKey {
     pub max_parallel_requests: Option<i32>,
     /// Budgets in USD per model, e.g. `{"openai/gpt-4o": 5}`, reset with the key's budget
     pub model_max_budget: Option<HashMap<String, f64>>,
+    /// Guardrail names (admins only)
+    pub guardrails: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -241,6 +252,8 @@ pub struct UpdateApiKey {
     pub max_parallel_requests: Option<i32>,
     /// Replaces all per-model budgets; `{}` removes them
     pub model_max_budget: Option<HashMap<String, f64>>,
+    /// Guardrail names; replaces the list (admins only)
+    pub guardrails: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -254,6 +267,39 @@ pub struct CreatedApiKey {
     /// The full key. Returned only here, once: the server keeps just its hash.
     pub key: String,
     pub api_key: ApiKey,
+}
+
+// ---------- guardrails ----------
+
+/// A check on requests before they reach a provider. It applies to every request when
+/// `default_on`, otherwise to keys and teams that list it and requests that ask for it.
+#[derive(sqlx::FromRow, Serialize, ToSchema)]
+pub struct Guardrail {
+    pub id: i64,
+    #[schema(example = "mask-pii")]
+    pub name: String,
+    #[schema(value_type = GuardrailConfig)]
+    pub config: Json<GuardrailConfig>,
+    pub default_on: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewGuardrail {
+    /// Letters, digits, `-`, `_` and `.`; it can't be changed later
+    #[schema(example = "mask-pii")]
+    pub name: String,
+    pub config: GuardrailConfig,
+    /// Defaults to false
+    pub default_on: Option<bool>,
+}
+
+/// Fields to change; omitted fields stay as they are
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateGuardrail {
+    pub config: Option<GuardrailConfig>,
+    pub default_on: Option<bool>,
 }
 
 // ---------- providers ----------

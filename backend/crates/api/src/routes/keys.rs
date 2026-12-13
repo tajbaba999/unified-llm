@@ -19,12 +19,13 @@ use crate::{
     auth::{self, Principal},
     budget,
     models::{ApiKey, CreatedApiKey, NewApiKey, RegenerateApiKey, UpdateApiKey},
+    routes::guardrails,
 };
 
 const KEY_COLS: &str = "id, name, key_prefix, user_id, team_id, models, max_budget, spend, \
                         budget_duration, budget_reset_at, rpm_limit, tpm_limit, expires_at, \
                         blocked, last_used_at, created_at, previous_key_expires_at, \
-                        max_parallel_requests, model_max_budget, model_spend";
+                        max_parallel_requests, model_max_budget, model_spend, guardrails";
 
 /// At least one request in progress at a time, and per-model budgets that are real amounts
 fn check_limits(
@@ -176,14 +177,19 @@ pub async fn create_key(
 
     let duration = budget::parse(body.budget_duration.as_deref())?;
     check_limits(body.max_parallel_requests, body.model_max_budget.as_ref())?;
+    let key_guardrails = body.guardrails.unwrap_or_default();
+    if !key_guardrails.is_empty() {
+        p.require(Permission::KeysWriteAll)?;
+        guardrails::check_names(&db, &key_guardrails).await?;
+    }
 
     let generated = tokens::generate_api_key();
     let sql = format!(
         "INSERT INTO api_keys (key_hash, key_prefix, name, user_id, team_id, models, max_budget,
                                rpm_limit, tpm_limit, expires_at, budget_duration, budget_reset_at,
-                               max_parallel_requests, model_max_budget)
+                               max_parallel_requests, model_max_budget, guardrails)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 NULLIF($11, ''), now() + NULLIF($11, '')::interval, $12, $13)
+                 NULLIF($11, ''), now() + NULLIF($11, '')::interval, $12, $13, $14)
          RETURNING {KEY_COLS}"
     );
     let api_key = sqlx::query_as::<_, ApiKey>(&sql)
@@ -200,6 +206,7 @@ pub async fn create_key(
         .bind(duration)
         .bind(body.max_parallel_requests)
         .bind(types::Json(body.model_max_budget.unwrap_or_default()))
+        .bind(&key_guardrails)
         .fetch_one(&db)
         .await?;
 
@@ -208,7 +215,8 @@ pub async fn create_key(
         &p,
         "key.create",
         format!("key:{}", api_key.id),
-        json!({ "user_id": user_id, "team_id": body.team_id, "prefix": generated.prefix }),
+        json!({ "user_id": user_id, "team_id": body.team_id, "prefix": generated.prefix,
+                "guardrails": key_guardrails }),
     )
     .await;
     Ok((
@@ -239,9 +247,14 @@ pub async fn update_key(
             check_models_within_team(&db, team_id, models).await?;
         }
     }
+    if let Some(names) = &body.guardrails {
+        // Admins only: a key's owner mustn't be able to drop the guardrails it was given
+        p.require(Permission::KeysWriteAll)?;
+        guardrails::check_names(&db, names).await?;
+    }
     let duration = budget::parse(body.budget_duration.as_deref())?;
     check_limits(body.max_parallel_requests, body.model_max_budget.as_ref())?;
-    let details = json!({ "models": body.models, "max_budget": body.max_budget,
+    let details = json!({ "models": body.models, "guardrails": body.guardrails, "max_budget": body.max_budget,
                           "budget_duration": duration, "rpm_limit": body.rpm_limit,
                           "max_parallel_requests": body.max_parallel_requests,
                           "model_max_budget": body.model_max_budget });
@@ -251,6 +264,7 @@ pub async fn update_key(
              tpm_limit = COALESCE($6, tpm_limit),
              max_parallel_requests = COALESCE($8, max_parallel_requests),
              model_max_budget = COALESCE($9, model_max_budget),
+             guardrails = COALESCE($10, guardrails),
              {}
          WHERE id = $1 RETURNING {KEY_COLS}",
         budget::set_sql(7)
@@ -265,6 +279,7 @@ pub async fn update_key(
         .bind(duration)
         .bind(body.max_parallel_requests)
         .bind(body.model_max_budget.map(types::Json))
+        .bind(&body.guardrails)
         .fetch_one(&db)
         .await?;
     audit::record(&db, &p, "key.update", format!("key:{id}"), details).await;

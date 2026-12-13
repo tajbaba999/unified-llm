@@ -23,6 +23,8 @@ pub struct KeyContext {
     /// The request's end user and tags (see `events::attribution`), set by the handler
     pub end_user: Option<String>,
     pub tags: Vec<String>,
+    /// Guardrail names set on the key and on its team
+    pub guardrails: Vec<String>,
     /// Budgets per model on the key, and what each model has spent this budget period
     model_max_budget: HashMap<String, f64>,
     model_spend: HashMap<String, f64>,
@@ -95,6 +97,8 @@ struct KeyRow {
     max_parallel_requests: Option<i32>,
     model_max_budget: Json<HashMap<String, f64>>,
     model_spend: Json<HashMap<String, f64>>,
+    guardrails: Vec<String>,
+    team_guardrails: Option<Vec<String>>,
 }
 
 const KEY_QUERY: &str = "
@@ -104,7 +108,8 @@ const KEY_QUERY: &str = "
            t.models AS team_models, t.blocked AS team_blocked,
            t.max_budget AS team_max_budget, t.spend AS team_spend,
            t.rpm_limit AS team_rpm_limit, t.tpm_limit AS team_tpm_limit,
-           k.max_parallel_requests, k.model_max_budget, k.model_spend
+           k.max_parallel_requests, k.model_max_budget, k.model_spend,
+           k.guardrails, t.guardrails AS team_guardrails
     FROM api_keys k
     LEFT JOIN users u ON u.id = k.user_id
     LEFT JOIN teams t ON t.id = k.team_id
@@ -151,6 +156,7 @@ impl KeyRow {
             team_models: self.team_models.unwrap_or_default(),
             model_max_budget: self.model_max_budget.0,
             model_spend: self.model_spend.0,
+            guardrails: [self.guardrails, self.team_guardrails.unwrap_or_default()].concat(),
             in_flight: in_flight.map(Arc::new),
             ..KeyContext::default()
         }

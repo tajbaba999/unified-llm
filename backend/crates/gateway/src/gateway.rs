@@ -252,6 +252,43 @@ impl Gateway {
         .await
     }
 
+    /// Asks a moderation model about `texts` for a guardrail. As the gateway, so the key's model
+    /// list doesn't apply, but recorded against the key.
+    pub(crate) async fn moderate(
+        &self,
+        model: String,
+        texts: Vec<String>,
+        key: &KeyContext,
+    ) -> Result<Value, LlmError> {
+        let started = Instant::now();
+        let rec = &Recorder::new(self, key);
+        let payload = &Payload::Json(json!({ "model": model, "input": texts }));
+        let none = &HeaderMap::new();
+        let api = &providers::MODERATIONS;
+        let resp = self
+            .route(
+                &model,
+                &KeyContext::master(),
+                rec,
+                started,
+                |d| async move {
+                    let resp = providers::forward(&self.http, &d, api, payload, none, self.timeout)
+                        .await?;
+                    relay(rec, &d, resp, started).await
+                },
+            )
+            .await?;
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .map_err(LlmError::internal)?;
+        serde_json::from_slice(&body).map_err(LlmError::internal)
+    }
+
+    /// A request a guardrail refused, for the Logs page
+    pub(crate) fn refused(&self, key: &KeyContext, model: &str, status: StatusCode) {
+        Recorder::new(self, key).fail(model, "unknown", "-", status, 0);
+    }
+
     /// Serves a stored response, or calls `call` and stores what it returns.
     async fn cached<F, Fut>(
         &self,
