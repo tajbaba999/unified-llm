@@ -10,6 +10,7 @@ mod embeddings;
 mod error;
 mod events;
 mod gateway;
+pub mod guardrails;
 mod limits;
 pub use events::spawn_cleanup as spawn_request_log_cleanup;
 pub use limits::redis_from_env;

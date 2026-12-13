@@ -19,6 +19,7 @@ import {
 import { useUsers } from "@/api/queries/users";
 import { NoAccess } from "@/components/no-access";
 import { BudgetResetField } from "@/components/budget-reset-field";
+import { GuardrailPicker } from "@/components/guardrail-picker";
 import { SpendBudget } from "@/components/spend-budget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -178,6 +179,7 @@ function TeamDialog({ team }: { team?: Team }) {
   const [period, setPeriod] = useState(team?.budget_duration ?? "");
   const [rpm, setRpm] = useState(team?.rpm_limit?.toString() ?? "");
   const [tpm, setTpm] = useState(team?.tpm_limit?.toString() ?? "");
+  const [guardrails, setGuardrails] = useState(team?.guardrails ?? []);
   const create = useCreateTeam();
   const update = useUpdateTeam();
   const pending = create.isPending || update.isPending;
@@ -192,6 +194,7 @@ function TeamDialog({ team }: { team?: Team }) {
       setPeriod(team?.budget_duration ?? "");
       setRpm(team?.rpm_limit?.toString() ?? "");
       setTpm(team?.tpm_limit?.toString() ?? "");
+      setGuardrails(team?.guardrails ?? []);
       create.reset();
       update.reset();
     }
@@ -206,6 +209,7 @@ function TeamDialog({ team }: { team?: Team }) {
       budget_duration: period,
       rpm_limit: optionalNumber(rpm),
       tpm_limit: optionalNumber(tpm),
+      guardrails,
     };
     const done = () => {
       toast.success(`${body.name} saved`);
@@ -249,6 +253,11 @@ function TeamDialog({ team }: { team?: Team }) {
                 onChange={(e) => setModels(e.target.value)}
               />
             </Field>
+            <GuardrailPicker
+              value={guardrails}
+              onChange={setGuardrails}
+              note="For every request from the team's keys."
+            />
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel htmlFor="team-budget">Max budget $</FieldLabel>

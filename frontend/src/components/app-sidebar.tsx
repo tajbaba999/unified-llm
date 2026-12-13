@@ -17,6 +17,7 @@ import {
   ScrollText,
   Server,
   Settings,
+  ShieldCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -65,6 +66,7 @@ const nav: NavItem[] = [
   { title: "Users", href: "/users", icon: Users, anyOf: ["users:read"] },
   { title: "Models", href: "/models", icon: Boxes, anyOf: ["settings:read"] },
   { title: "Providers", href: "/providers", icon: Server, anyOf: ["settings:read"] },
+  { title: "Guardrails", href: "/guardrails", icon: ShieldCheck, anyOf: ["settings:read"] },
   { title: "Settings", href: "/settings", icon: Settings, anyOf: ["settings:read"] },
   { title: "Audit log", href: "/audit", icon: History, anyOf: ["audit:read"] },
 ];

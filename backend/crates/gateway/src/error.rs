@@ -87,6 +87,16 @@ impl LlmError {
         )
     }
 
+    /// A guardrail refused the request
+    pub fn guardrail(name: &str, why: &str) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            Some("guardrail_violation"),
+            format!("Blocked by guardrail `{name}`: {why}"),
+        )
+    }
+
     pub fn model_not_found(model: &str) -> Self {
         Self::new(
             StatusCode::NOT_FOUND,

@@ -14,7 +14,7 @@ use crate::{
     GatewayState,
     auth::KeyContext,
     error::LlmError,
-    events,
+    events, guardrails,
     providers::{self, Api, Part, Payload},
 };
 
@@ -197,6 +197,7 @@ async fn pass(
             return Err(LlmError::invalid_request("The body must be a JSON object"));
         }
         (key.end_user, key.tags) = events::attribution(&mut req)?;
+        guardrails::apply(&state, &mut req, &key).await?;
         Payload::Json(req)
     };
     state.llm.proxy(api, payload, &headers, &key).await

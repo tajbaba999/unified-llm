@@ -1,7 +1,7 @@
 use axum::{body::Bytes, extract::State, response::Response};
 use serde_json::Value;
 
-use crate::{GatewayState, auth::KeyContext, error::LlmError, events};
+use crate::{GatewayState, auth::KeyContext, error::LlmError, events, guardrails};
 
 /// Embeddings (OpenAI-compatible)
 ///
@@ -36,5 +36,6 @@ pub async fn embeddings(
         return Err(LlmError::invalid_request("The body must be a JSON object"));
     }
     (key.end_user, key.tags) = events::attribution(&mut req)?;
+    guardrails::apply(&state, &mut req, &key).await?;
     state.llm.embeddings(req, &key).await
 }

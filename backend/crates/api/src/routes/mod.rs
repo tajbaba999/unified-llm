@@ -1,5 +1,6 @@
 mod audit_log;
 mod auth;
+pub mod guardrails;
 mod keys;
 mod llm_models;
 mod providers;
@@ -37,6 +38,8 @@ use crate::{auth::session, state::AppState};
         keys::block_key, keys::unblock_key, keys::regenerate_key,
         providers::list_providers, providers::create_provider, providers::update_provider,
         providers::delete_provider,
+        guardrails::list_guardrails, guardrails::create_guardrail, guardrails::update_guardrail,
+        guardrails::delete_guardrail,
         llm_models::list_models, llm_models::create_model, llm_models::update_model,
         llm_models::delete_model,
         llm_models::list_deployments, llm_models::create_deployment,
@@ -53,6 +56,7 @@ use crate::{auth::session, state::AppState};
         (name = "teams", description = "Teams, members and team admins"),
         (name = "keys", description = "Virtual API keys"),
         (name = "providers", description = "Where requests go: OpenAI, Anthropic and compatible servers, with encrypted API keys"),
+        (name = "guardrails", description = "Checks on requests before they reach a provider: personal data, blocked words, moderation"),
         (name = "models", description = "The model catalog: names callers use, their provider, fallbacks and prices"),
         (name = "usage", description = "Request and spend analytics from the request log"),
         (name = "audit", description = "Who changed what through the admin API"),
@@ -124,6 +128,14 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
         .route("/keys/{id}/block", post(keys::block_key))
         .route("/keys/{id}/unblock", post(keys::unblock_key))
         .route("/keys/{id}/regenerate", post(keys::regenerate_key))
+        .route(
+            "/guardrails",
+            get(guardrails::list_guardrails).post(guardrails::create_guardrail),
+        )
+        .route(
+            "/guardrails/{id}",
+            patch(guardrails::update_guardrail).delete(guardrails::delete_guardrail),
+        )
         .route(
             "/providers",
             get(providers::list_providers).post(providers::create_provider),

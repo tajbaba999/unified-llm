@@ -1,7 +1,7 @@
 use axum::{body::Bytes, extract::State, response::Response};
 use serde_json::Value;
 
-use crate::{GatewayState, auth::KeyContext, error::LlmError, events};
+use crate::{GatewayState, auth::KeyContext, error::LlmError, events, guardrails};
 
 /// Chat completion (OpenAI-compatible)
 ///
@@ -36,5 +36,6 @@ pub async fn chat_completions(
         return Err(LlmError::invalid_request("The body must be a JSON object"));
     }
     (key.end_user, key.tags) = events::attribution(&mut req)?;
+    guardrails::apply(&state, &mut req, &key).await?;
     state.llm.chat(req, &key).await
 }
