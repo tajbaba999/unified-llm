@@ -3,6 +3,7 @@
 //! background so callers don't wait for it.
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::alerts;
@@ -20,6 +21,22 @@ pub fn cost(
     let input = input_cost_per_mtok.unwrap_or(0.0) * prompt_tokens as f64;
     let output = output_cost_per_mtok.unwrap_or(0.0) * completion_tokens as f64;
     (input + output) / 1_000_000.0
+}
+
+/// (prompt, completion) tokens from any provider's `usage`: OpenAI chat/embeddings, OpenAI
+/// Responses/images/audio, Anthropic (cached input counted separately), or rerankers (a total).
+pub fn tokens(u: &Value) -> (u64, u64) {
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    let prompt = u["prompt_tokens"].as_u64().unwrap_or_else(|| {
+        n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
+    });
+    let completion = u["completion_tokens"]
+        .as_u64()
+        .unwrap_or_else(|| n("output_tokens"));
+    if prompt + completion == 0 {
+        return (n("total_tokens"), 0);
+    }
+    (prompt, completion)
 }
 
 /// Add `cost_usd` to the key's, user's and team's running spend, and to the key's spend on
@@ -104,4 +121,30 @@ pub fn record_ids(
             Err(e) => tracing::error!("recording spend failed: {e}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tokens_reads_every_usage_shape() {
+        let t = |u: Value| tokens(&u);
+        assert_eq!(
+            t(json!({ "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7 })),
+            (5, 2)
+        );
+        assert_eq!(t(json!({ "prompt_tokens": 5, "total_tokens": 5 })), (5, 0));
+        assert_eq!(
+            t(json!({ "input_tokens": 5, "output_tokens": 2, "total_tokens": 7 })),
+            (5, 2)
+        );
+        let anthropic = json!({ "input_tokens": 5, "cache_creation_input_tokens": 10,
+                                "cache_read_input_tokens": 100, "output_tokens": 2 });
+        assert_eq!(t(anthropic), (115, 2));
+        assert_eq!(t(json!({ "total_tokens": 40 })), (40, 0));
+        assert_eq!(t(json!({ "type": "duration", "seconds": 3 })), (0, 0));
+        assert_eq!(t(Value::Null), (0, 0));
+    }
 }

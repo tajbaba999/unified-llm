@@ -2,6 +2,7 @@
 //! A server mounts it with [`router`] and adds [`ApiDoc`] to its OpenAPI document.
 
 mod alerts;
+mod apis;
 mod auth;
 mod cache;
 mod chat;
@@ -83,6 +84,16 @@ pub fn router(state: GatewayState) -> Router {
         .route("/v1/models", get(models::list_models))
         .route("/v1/chat/completions", post(chat::chat_completions))
         .route("/v1/embeddings", post(embeddings::embeddings))
+        .route("/v1/messages", post(apis::messages))
+        .route("/v1/messages/count_tokens", post(apis::count_tokens))
+        .route("/v1/responses", post(apis::responses))
+        .route("/v1/images/generations", post(apis::image_generations))
+        .route("/v1/images/edits", post(apis::image_edits))
+        .route("/v1/audio/speech", post(apis::speech))
+        .route("/v1/audio/transcriptions", post(apis::transcriptions))
+        .route("/v1/audio/translations", post(apis::translations))
+        .route("/v1/rerank", post(apis::rerank))
+        .route("/v1/moderations", post(apis::moderations))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // Prometheus scrape endpoint (unauthenticated, low-sensitivity aggregates — firewall it
         // off from the public internet if that matters to you).
@@ -100,9 +111,26 @@ async fn prometheus_metrics(State(state): State<GatewayState>) -> impl IntoRespo
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(models::list_models, chat::chat_completions, embeddings::embeddings),
+    paths(
+        models::list_models,
+        chat::chat_completions,
+        embeddings::embeddings,
+        apis::responses,
+        apis::image_generations,
+        apis::image_edits,
+        apis::speech,
+        apis::transcriptions,
+        apis::translations,
+        apis::rerank,
+        apis::moderations,
+        apis::messages,
+        apis::count_tokens,
+    ),
     modifiers(&ApiKeyScheme),
-    tags((name = "openai", description = "OpenAI-compatible API, authenticated with an API key")),
+    tags(
+        (name = "openai", description = "OpenAI-compatible API, authenticated with an API key"),
+        (name = "anthropic", description = "Anthropic-compatible API: the same keys, sent as `x-api-key` or `Authorization: Bearer`"),
+    ),
 )]
 pub struct ApiDoc;
 

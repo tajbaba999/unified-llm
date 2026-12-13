@@ -13,6 +13,7 @@ use ullm_core::{crypto::SecretBox, llm::ProviderKind};
 use crate::error::LlmError;
 
 /// One backend that can serve a model: a provider plus its own name for the model.
+#[derive(Clone)]
 pub struct Deployment {
     pub deployment_id: i64,
     /// Our public name, e.g. `openai/gpt-4o-mini`
