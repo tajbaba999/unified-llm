@@ -111,7 +111,11 @@ impl LlmError {
     pub fn from_upstream(status: u16, body: &str) -> Self {
         let message = serde_json::from_str::<Value>(body)
             .ok()
-            .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+            .and_then(|v| {
+                // Bedrock puts the message at the top level
+                let m = v["error"]["message"].as_str().or(v["message"].as_str());
+                m.map(str::to_string)
+            })
             .unwrap_or_else(|| format!("The provider returned HTTP {status}"));
         match status {
             401 | 403 => Self::new(
@@ -169,6 +173,10 @@ mod tests {
         );
         assert_eq!(e.status, StatusCode::BAD_GATEWAY);
         assert!(!e.message.contains("sk-"));
+
+        // Bedrock's shape
+        let e = LlmError::from_upstream(400, r#"{"message":"Malformed input request"}"#);
+        assert_eq!(e.message, "Malformed input request");
 
         assert_eq!(
             LlmError::from_upstream(429, "{}").status,

@@ -2,6 +2,8 @@
 //! Retries and fallbacks are one level up, in [`crate::gateway`].
 
 pub mod anthropic;
+pub mod bedrock;
+mod google;
 mod openai;
 
 use std::time::Duration;
@@ -54,6 +56,37 @@ impl Failure {
     }
 }
 
+/// Takes Anthropic's request format: Anthropic itself, or Claude on Bedrock or Vertex
+pub fn speaks_anthropic(d: &Deployment) -> bool {
+    match d.kind {
+        ProviderKind::Anthropic => true,
+        ProviderKind::OpenAiCompatible => false,
+        // ponytail: told by the model ID, so a Claude application-inference-profile ARN is missed
+        ProviderKind::Bedrock => d.upstream_model.contains("anthropic."),
+        ProviderKind::Vertex => d.upstream_model.starts_with("claude"),
+    }
+}
+
+/// Where a provider serves OpenAI's API
+fn openai_base(d: &Deployment) -> String {
+    match d.kind {
+        ProviderKind::Bedrock => format!("{}/openai/v1", d.base_url),
+        ProviderKind::Vertex => format!("{}/endpoints/openapi", d.base_url),
+        _ => d.base_url.clone(),
+    }
+}
+
+/// The secret to send: the stored key, or for Vertex an access token minted with it
+async fn credential(http: &Client, d: &Deployment) -> Result<Option<String>, Failure> {
+    match (d.kind, d.api_key.as_deref()) {
+        (ProviderKind::Vertex, Some(key)) => google::access_token(http, key).await.map(Some),
+        (ProviderKind::Vertex, None) => Err(Failure::fatal(LlmError::unavailable(
+            "Vertex AI needs a service-account key: ask an admin to add one to the provider",
+        ))),
+        _ => Ok(d.api_key.clone()),
+    }
+}
+
 pub async fn chat(
     http: &Client,
     d: &Deployment,
@@ -61,25 +94,85 @@ pub async fn chat(
     stream: bool,
     timeout: Duration,
 ) -> Result<Upstream, Failure> {
-    let key = d.api_key.as_deref();
-    let builder = match d.kind {
-        ProviderKind::OpenAiCompatible => {
-            openai::chat_request(http, &d.base_url, key, &d.upstream_model, req)
-        }
-        ProviderKind::Anthropic => {
-            anthropic::chat_request(http, &d.base_url, key, &d.upstream_model, req)
-                .map_err(Failure::fatal)?
-        }
+    let key = credential(http, d).await?;
+    let key = key.as_deref();
+    let builder = if !speaks_anthropic(d) {
+        openai::chat_request(http, &openai_base(d), key, &d.upstream_model, req)
+    } else if d.kind == ProviderKind::Anthropic {
+        anthropic::chat_request(http, &d.base_url, key, &d.upstream_model, req)
+            .map_err(Failure::fatal)?
+    } else {
+        let body = anthropic::to_request(req, &d.upstream_model).map_err(Failure::fatal)?;
+        cloud_claude(http, d, key, body, stream, &HeaderMap::new())
     };
     let resp = send(d, builder, stream, timeout).await?;
     if stream {
         return Ok(Upstream::Stream(resp));
     }
     let body: Value = resp.json().await.map_err(Failure::network)?;
-    Ok(Upstream::Json(match d.kind {
-        ProviderKind::Anthropic => anthropic::from_response(&d.model, &body),
-        ProviderKind::OpenAiCompatible => body,
+    Ok(Upstream::Json(if speaks_anthropic(d) {
+        anthropic::from_response(&d.model, &body)
+    } else {
+        body
     }))
+}
+
+/// Claude on Bedrock or Vertex: Anthropic's body, but the model goes in the URL and the
+/// cloud names its own `anthropic_version`
+fn cloud_claude(
+    http: &Client,
+    d: &Deployment,
+    key: Option<&str>,
+    mut body: Value,
+    stream: bool,
+    headers: &HeaderMap,
+) -> RequestBuilder {
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("model");
+    }
+    let beta = headers.get("anthropic-beta");
+    let builder = if d.kind == ProviderKind::Bedrock {
+        // Bedrock streams by URL, not by field, and takes betas in the body
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("stream");
+        }
+        body["anthropic_version"] = json!("bedrock-2023-05-31");
+        if let Some(beta) = beta.and_then(|v| v.to_str().ok()) {
+            let betas: Vec<&str> = beta
+                .split(',')
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .collect();
+            body["anthropic_beta"] = json!(betas);
+        }
+        let action = if stream {
+            "invoke-with-response-stream"
+        } else {
+            "invoke"
+        };
+        let model = bedrock::path_segment(&d.upstream_model);
+        http.post(format!("{}/model/{model}/{action}", d.base_url))
+    } else {
+        body["anthropic_version"] = json!("vertex-2023-10-16");
+        let action = if stream {
+            "streamRawPredict"
+        } else {
+            "rawPredict"
+        };
+        let url = format!(
+            "{}/publishers/anthropic/models/{}:{action}",
+            d.base_url, d.upstream_model
+        );
+        match beta {
+            Some(beta) => http.post(url).header("anthropic-beta", beta),
+            None => http.post(url),
+        }
+    };
+    let builder = builder.json(&body);
+    match key {
+        Some(k) => builder.bearer_auth(k),
+        None => builder,
+    }
 }
 
 /// A provider API passed through as is: `path` under the provider's base URL.
@@ -147,13 +240,32 @@ pub async fn forward(
     headers: &HeaderMap,
     timeout: Duration,
 ) -> Result<reqwest::Response, Failure> {
-    if d.kind == ProviderKind::Anthropic && !api.anthropic {
+    let anthropic_api = speaks_anthropic(d);
+    if anthropic_api && !api.anthropic {
         return Err(Failure::fatal(LlmError::invalid_request(format!(
-            "Model `{}` is served by Anthropic, which has no /v1/{} API",
+            "Model `{}` is served through Anthropic's API, which has no /v1/{} endpoint",
             d.model, api.path
         ))));
     }
-    let url = format!("{}/{}", d.base_url, api.path);
+    let key = credential(http, d).await?;
+    let key = key.as_deref();
+    let streaming = payload.streaming();
+    if anthropic_api && d.kind != ProviderKind::Anthropic {
+        // ponytail: Bedrock and Vertex count tokens with their own request shapes; not mapped yet
+        let (Payload::Json(body), true) = (payload, api.path == MESSAGES.path) else {
+            return Err(Failure::fatal(LlmError::invalid_request(format!(
+                "/v1/{} isn't available for Claude on Bedrock or Vertex",
+                api.path
+            ))));
+        };
+        let builder = cloud_claude(http, d, key, body.clone(), streaming, headers);
+        return send(d, builder, streaming, timeout).await;
+    }
+    let base = match d.kind {
+        ProviderKind::Anthropic => d.base_url.clone(),
+        _ => openai_base(d),
+    };
+    let url = format!("{base}/{}", api.path);
     let builder = match payload {
         Payload::Json(req) => {
             let mut body = req.clone();
@@ -162,12 +274,7 @@ pub async fn forward(
         }
         Payload::Form(parts) => http.post(url).multipart(form(parts, &d.upstream_model)?),
     };
-    let key = d.api_key.as_deref();
     let builder = match d.kind {
-        ProviderKind::OpenAiCompatible => match key {
-            Some(k) => builder.bearer_auth(k),
-            None => builder,
-        },
         ProviderKind::Anthropic => {
             let version = headers
                 .get("anthropic-version")
@@ -182,8 +289,12 @@ pub async fn forward(
                 None => b,
             }
         }
+        _ => match key {
+            Some(k) => builder.bearer_auth(k),
+            None => builder,
+        },
     };
-    send(d, builder, payload.streaming(), timeout).await
+    send(d, builder, streaming, timeout).await
 }
 
 fn form(parts: &[Part], model: &str) -> Result<Form, Failure> {
@@ -284,9 +395,10 @@ mod tests {
     /// A fake provider that echoes what it received
     async fn echo_server() -> String {
         use axum::{Json, extract::Multipart, routing::post};
-        async fn json_echo(h: HeaderMap, body: Bytes) -> Json<Value> {
+        async fn json_echo(uri: axum::http::Uri, h: HeaderMap, body: Bytes) -> Json<Value> {
             let h = |k: &str| h.get(k).map(|v| v.to_str().unwrap().to_string());
             Json(json!({
+                "path": uri.path(),
                 "authorization": h("authorization"), "x-api-key": h("x-api-key"),
                 "anthropic-version": h("anthropic-version"), "anthropic-beta": h("anthropic-beta"),
                 "body": serde_json::from_slice::<Value>(&body).unwrap(),
@@ -306,6 +418,13 @@ mod tests {
             .route("/messages", post(json_echo))
             .route("/responses", post(json_echo))
             .route("/audio/transcriptions", post(form_echo))
+            .route(
+                "/token",
+                post(|| async {
+                    Json(json!({ "access_token": "vertex-token", "expires_in": 3600 }))
+                }),
+            )
+            .fallback(json_echo)
             .route(
                 "/rerank",
                 post(|| async {
@@ -402,6 +521,98 @@ mod tests {
             .unwrap();
         assert!(failure.retryable);
         assert_eq!(failure.retry_after, Some(Duration::from_secs(3)));
+    }
+
+    #[tokio::test]
+    async fn clouds_get_their_own_urls_bodies_and_auth() {
+        let url = echo_server().await;
+        let http = Client::new();
+        let t = Duration::from_secs(5);
+        let at = |kind, model: &str| Deployment {
+            base_url: url.clone(),
+            api_key: Some("bedrock-key".into()),
+            upstream_model: model.into(),
+            ..deployment(kind)
+        };
+        let echo = |r: Result<reqwest::Response, Failure>| async move {
+            r.ok().unwrap().json::<Value>().await.unwrap()
+        };
+        let mut betas = HeaderMap::new();
+        betas.insert("anthropic-beta", HeaderValue::from_static("b1, b2"));
+        let streamed = Payload::Json(json!({ "model": "ours", "max_tokens": 5, "stream": true }));
+
+        // Claude on Bedrock: model in the URL, streaming by URL, betas in the body, API-key bearer
+        let claude = at(ProviderKind::Bedrock, "us.anthropic.claude-x-v1:0");
+        let got = echo(forward(&http, &claude, &MESSAGES, &streamed, &betas, t).await).await;
+        assert_eq!(
+            got["path"],
+            "/model/us.anthropic.claude-x-v1%3A0/invoke-with-response-stream"
+        );
+        assert_eq!(got["authorization"], "Bearer bedrock-key");
+        assert_eq!(
+            got["body"],
+            json!({ "max_tokens": 5, "anthropic_version": "bedrock-2023-05-31", "anthropic_beta": ["b1", "b2"] })
+        );
+        let count = forward(&http, &claude, &COUNT_TOKENS, &streamed, &betas, t).await;
+        assert_eq!(
+            count.err().unwrap().error.status,
+            reqwest::StatusCode::BAD_REQUEST
+        );
+        let embed = forward(&http, &claude, &EMBEDDINGS, &streamed, &betas, t).await;
+        assert_eq!(
+            embed.err().unwrap().error.status,
+            reqwest::StatusCode::BAD_REQUEST
+        );
+
+        // Other Bedrock models: its OpenAI-compatible API
+        let gpt = at(ProviderKind::Bedrock, "openai.gpt-oss-120b");
+        let got = echo(forward(&http, &gpt, &RESPONSES, &streamed, &betas, t).await).await;
+        assert_eq!(got["path"], "/openai/v1/responses");
+        assert_eq!(got["body"]["model"], "openai.gpt-oss-120b");
+
+        // Vertex: a token minted from the service-account key
+        let key = json!({ "client_email": "vertex@test.iam", "token_uri": format!("{url}/token"),
+                          "private_key": include_str!("testdata/throwaway-test-key.pem") });
+        let vertex = |model: &str| Deployment {
+            api_key: Some(key.to_string()),
+            ..at(ProviderKind::Vertex, model)
+        };
+        let plain = Payload::Json(json!({ "model": "ours", "max_tokens": 5 }));
+        let got = echo(
+            forward(
+                &http,
+                &vertex("claude-x@2025"),
+                &MESSAGES,
+                &plain,
+                &betas,
+                t,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            got["path"],
+            "/publishers/anthropic/models/claude-x@2025:rawPredict"
+        );
+        assert_eq!(got["authorization"], "Bearer vertex-token");
+        assert_eq!(got["anthropic-beta"], "b1, b2");
+        assert_eq!(
+            got["body"],
+            json!({ "max_tokens": 5, "anthropic_version": "vertex-2023-10-16" })
+        );
+        let gemini = vertex("google/gemini-2.5-flash");
+        let got = echo(forward(&http, &gemini, &EMBEDDINGS, &plain, &betas, t).await).await;
+        assert_eq!(got["path"], "/endpoints/openapi/embeddings");
+        assert_eq!(got["authorization"], "Bearer vertex-token");
+        let no_key = Deployment {
+            api_key: None,
+            ..gemini
+        };
+        let failure = forward(&http, &no_key, &EMBEDDINGS, &plain, &betas, t)
+            .await
+            .err()
+            .unwrap();
+        assert!(!failure.retryable);
     }
 
     #[test]
