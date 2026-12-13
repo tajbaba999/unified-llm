@@ -40,6 +40,7 @@ use crate::{auth::session, state::AppState};
         llm_models::list_deployments, llm_models::create_deployment,
         llm_models::update_deployment, llm_models::delete_deployment,
         usage::analytics,
+        usage::logs,
     ),
     modifiers(&SecuritySchemes),
     tags(
@@ -139,7 +140,8 @@ pub fn router(state: AppState, gateway: GatewayState) -> Router {
             "/models/{id}/deployments/{dep_id}",
             patch(llm_models::update_deployment).delete(llm_models::delete_deployment),
         )
-        .route("/usage/analytics", get(usage::analytics));
+        .route("/usage/analytics", get(usage::analytics))
+        .route("/usage/logs", get(usage::logs));
 
     Router::new()
         .route("/", get(root))

@@ -375,6 +375,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Request log, newest first: one row per request through the gateway, without prompts or
+         *     replies. With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+         */
+        get: operations["logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -611,6 +631,47 @@ export interface components {
              * @description USD per 1M output tokens
              */
             output_cost_per_mtok?: number | null;
+        };
+        /** @description One request. Names are null when the key, user or team was deleted (or for the master key). */
+        LogEntry: {
+            /** Format: int64 */
+            completion_tokens: number;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            created_at: string;
+            end_user?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            key_id?: number | null;
+            key_name?: string | null;
+            /** Format: int64 */
+            latency_ms: number;
+            model: string;
+            /** Format: int64 */
+            prompt_tokens: number;
+            provider: string;
+            /** @description "success" or e.g. "error_502" */
+            status: string;
+            /** Format: int32 */
+            status_code: number;
+            streaming: boolean;
+            tags: string[];
+            /** Format: int64 */
+            team_id?: number | null;
+            team_name?: string | null;
+            user_email?: string | null;
+            /** Format: int32 */
+            user_id?: number | null;
+        };
+        LogPage: {
+            items: components["schemas"]["LogEntry"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page; null when there are no more
+             */
+            next_before?: number | null;
         };
         LoginRequest: {
             /** @example admin@example.com */
@@ -1744,6 +1805,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Analytics"];
+                };
+            };
+            /** @description Needs `usage:read:own` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    logs: {
+        parameters: {
+            query?: {
+                /** @description Only requests older than this id: the previous page's `next_before` */
+                before?: number;
+                /** @description Page size (1–200, default 50) */
+                limit?: number;
+                status?: "success" | "error";
+                model?: string;
+                key_id?: number;
+                end_user?: string;
+                tag?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
                 };
             };
             /** @description Needs `usage:read:own` */

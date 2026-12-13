@@ -65,6 +65,15 @@ pub struct Analytics {
     pub by_tag: Vec<GroupUsage>,
 }
 
+/// Admins/viewers see all rows (`None`); everyone else only their own.
+fn scope(p: &Principal) -> AppResult<Option<i32>> {
+    if p.has(Permission::UsageReadAll) {
+        return Ok(None);
+    }
+    p.require(Permission::UsageReadOwn)?;
+    Ok(Some(p.user_id.ok_or(AppError::Forbidden)?))
+}
+
 const WINDOW: &str = "created_at >= now() - make_interval(days => $1) \
                       AND ($2::int IS NULL OR user_id = $2)";
 
@@ -79,13 +88,7 @@ pub async fn analytics(
     p: Principal,
     Query(range): Query<Range>,
 ) -> AppResult<Json<Analytics>> {
-    // Admins/viewers see all; everyone else only their own rows.
-    let scope: Option<i32> = if p.has(Permission::UsageReadAll) {
-        None
-    } else {
-        p.require(Permission::UsageReadOwn)?;
-        Some(p.user_id.ok_or(AppError::Forbidden)?)
-    };
+    let scope = scope(&p)?;
     let days = range.days.unwrap_or(7).clamp(1, 365) as i32;
 
     let totals = sqlx::query_as::<_, Totals>(&format!(
@@ -160,4 +163,112 @@ pub async fn analytics(
         by_end_user,
         by_tag,
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogStatus {
+    Success,
+    Error,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LogQuery {
+    /// Only requests older than this id: the previous page's `next_before`
+    pub before: Option<i64>,
+    /// Page size (1–200, default 50)
+    pub limit: Option<i64>,
+    #[param(inline)]
+    pub status: Option<LogStatus>,
+    pub model: Option<String>,
+    pub key_id: Option<i64>,
+    pub end_user: Option<String>,
+    pub tag: Option<String>,
+}
+
+/// One request. Names are null when the key, user or team was deleted (or for the master key).
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct LogEntry {
+    pub id: i64,
+    pub created_at: DateTime<Utc>,
+    pub model: String,
+    pub provider: String,
+    /// "success" or e.g. "error_502"
+    pub status: String,
+    pub status_code: i32,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost_usd: f64,
+    pub latency_ms: i64,
+    pub streaming: bool,
+    pub end_user: Option<String>,
+    pub tags: Vec<String>,
+    pub key_id: Option<i64>,
+    pub key_name: Option<String>,
+    pub user_id: Option<i32>,
+    pub user_email: Option<String>,
+    pub team_id: Option<i64>,
+    pub team_name: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LogPage {
+    pub items: Vec<LogEntry>,
+    /// Pass as `before` for the next page; null when there are no more
+    pub next_before: Option<i64>,
+}
+
+/// Request log, newest first: one row per request through the gateway, without prompts or
+/// replies. With `usage:read:all` it covers everyone; otherwise just the caller's own requests.
+#[utoipa::path(get, path = "/api/v1/usage/logs", tag = "usage",
+    params(LogQuery),
+    responses((status = 200, body = LogPage), (status = 403, description = "Needs `usage:read:own`")))]
+pub async fn logs(
+    State(db): State<PgPool>,
+    p: Principal,
+    Query(q): Query<LogQuery>,
+) -> AppResult<Json<LogPage>> {
+    let scope = scope(&p)?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let success = q.status.map(|s| matches!(s, LogStatus::Success));
+
+    // One extra row tells whether there's a next page
+    let mut items = sqlx::query_as::<_, LogEntry>(
+        "SELECT e.id, e.created_at, e.model, e.provider, e.status, e.status_code,
+                e.prompt_tokens, e.completion_tokens, e.cost_usd, e.latency_ms, e.streaming,
+                e.end_user, e.tags, e.key_id, k.name AS key_name, e.user_id,
+                u.email AS user_email, e.team_id, t.name AS team_name
+         FROM request_events e
+         LEFT JOIN api_keys k ON k.id = e.key_id
+         LEFT JOIN users u ON u.id = e.user_id
+         LEFT JOIN teams t ON t.id = e.team_id
+         WHERE ($1::int8 IS NULL OR e.id < $1)
+           AND ($2::int IS NULL OR e.user_id = $2)
+           AND ($3::bool IS NULL OR (e.status = 'success') = $3)
+           AND ($4::text IS NULL OR e.model = $4)
+           AND ($5::int8 IS NULL OR e.key_id = $5)
+           AND ($6::text IS NULL OR e.end_user = $6)
+           AND ($7::text IS NULL OR $7 = ANY(e.tags))
+         ORDER BY e.id DESC
+         LIMIT $8",
+    )
+    .bind(q.before)
+    .bind(scope)
+    .bind(success)
+    .bind(q.model)
+    .bind(q.key_id)
+    .bind(q.end_user)
+    .bind(q.tag)
+    .bind(limit + 1)
+    .fetch_all(&db)
+    .await?;
+
+    let next_before = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        items.last().map(|e| e.id)
+    } else {
+        None
+    };
+    Ok(Json(LogPage { items, next_before }))
 }
