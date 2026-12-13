@@ -16,6 +16,11 @@ export function formatDateTime(iso: string | null | undefined, empty = "Never"):
     : empty;
 }
 
+/** Date and time to the second, for log rows. */
+export function formatTimestamp(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+}
+
 export function formatDate(iso: string | null | undefined, empty = "—"): string {
   return iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : empty;
 }

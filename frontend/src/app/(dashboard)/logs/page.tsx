@@ -24,7 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatTimestamp } from "@/lib/format";
 import { useCan } from "@/lib/permissions";
 
 export default function LogsPage() {
@@ -188,10 +188,7 @@ function Row({ e, showUser }: { e: LogEntry; showUser: boolean }) {
   return (
     <TableRow>
       <TableCell className="whitespace-nowrap tabular-nums" title={`Request #${e.id}`}>
-        {new Date(e.created_at).toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "medium",
-        })}
+        {formatTimestamp(e.created_at)}
       </TableCell>
       <TableCell>
         {e.status === "success" ? (

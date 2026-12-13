@@ -51,6 +51,8 @@ pub enum Permission {
     SettingsRead,
     #[serde(rename = "settings:write")]
     SettingsWrite,
+    #[serde(rename = "audit:read")]
+    AuditRead,
 }
 
 use Permission::*;
@@ -70,6 +72,7 @@ impl Permission {
         ModelsUse,
         SettingsRead,
         SettingsWrite,
+        AuditRead,
     ];
 }
 
@@ -92,6 +95,7 @@ impl Role {
                 UsageReadOwn,
                 UsageReadAll,
                 SettingsRead,
+                AuditRead,
             ],
             Role::InternalUser => &[KeysReadOwn, KeysWriteOwn, UsageReadOwn, ModelsUse],
             Role::InternalUserViewer => &[KeysReadOwn, UsageReadOwn],
@@ -139,6 +143,7 @@ mod tests {
     #[test]
     fn wire_names() {
         assert_eq!(serde_json::to_string(&ModelsUse).unwrap(), "\"models:use\"");
+        assert_eq!(serde_json::to_string(&AuditRead).unwrap(), "\"audit:read\"");
         assert_eq!(
             serde_json::to_string(&Role::ProxyAdminViewer).unwrap(),
             "\"proxy_admin_viewer\""
