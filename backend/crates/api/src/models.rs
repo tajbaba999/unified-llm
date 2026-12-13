@@ -25,6 +25,28 @@ pub struct ChangePassword {
     pub new_password: String,
 }
 
+/// Whether single sign-on is set up
+#[derive(Serialize, ToSchema)]
+pub struct SsoStatus {
+    /// The sign-in page shows "Continue with SSO"
+    pub enabled: bool,
+}
+
+/// Where to go after signing in, e.g. `/keys` (only paths on this site)
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SsoStart {
+    pub next: Option<String>,
+}
+
+/// What the identity provider sends back
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SsoReturn {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    /// Set when the person cancelled or the provider refused
+    pub error: Option<String>,
+}
+
 /// The caller, everything their role allows, and their teams
 #[derive(Serialize, ToSchema)]
 pub struct Me {

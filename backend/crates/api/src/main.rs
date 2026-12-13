@@ -42,7 +42,11 @@ async fn main() {
         master_key_hash,
         login_limiter: Arc::new(LoginLimiter::new(redis)),
         secrets,
+        sso: auth::sso::Sso::from_env().map(Arc::new),
     };
+    if state.sso.is_some() {
+        tracing::info!("Single sign-on is on");
+    }
     let app = routes::router(state, gateway);
 
     // 0.0.0.0, not [::]: Docker containers often have IPv6 disabled, so binding [::] fails there.

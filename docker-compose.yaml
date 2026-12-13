@@ -50,6 +50,11 @@ services:
       LLM_CACHE_TTL_SECS: ${LLM_CACHE_TTL_SECS:-0} # response cache; 0 = off
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-} # Slack webhook for budget alerts; unset = log only
       REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-} # unset = keep request logs forever
+      # Single sign-on (OIDC); unset SSO_ISSUER = off. See backend/.env.example
+      SSO_ISSUER: ${SSO_ISSUER:-}
+      SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      SSO_REDIRECT_URL: ${SSO_REDIRECT_URL:-http://localhost:3000/api/v1/auth/sso/callback}
       RUST_LOG: info
     ports:
       - "8000:8000"
