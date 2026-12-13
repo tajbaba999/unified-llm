@@ -88,6 +88,10 @@ pub async fn access_token(http: &Client, key_json: &str) -> Result<String, Failu
             error: LlmError::from_upstream(401, ""),
             retryable: status.is_server_error(),
             retry_after: None,
+            detail: Some(format!(
+                "Google refused a token for {}: HTTP {status}: {body}",
+                key.client_email
+            )),
         });
     }
     let token: Token = resp.json().await.map_err(Failure::network)?;

@@ -358,6 +358,21 @@ impl Gateway {
         serde_json::from_slice(&body).map_err(LlmError::internal)
     }
 
+    /// The Providers page's test: every model on provider `id` at once, not logged or charged
+    pub(crate) async fn test_provider(&self, id: i64) -> Result<Vec<ModelCheck>, LlmError> {
+        let deployments = registry::on_provider(&self.db, &self.secrets, id).await?;
+        let checks = deployments.iter().map(|d| async move {
+            let started = Instant::now();
+            let result = providers::check(&self.http, d, self.timeout).await;
+            ModelCheck {
+                model: d.upstream_model.clone(),
+                latency_ms: elapsed_ms(started),
+                error: result.err(),
+            }
+        });
+        Ok(futures_util::future::join_all(checks).await)
+    }
+
     /// A request a guardrail refused, for the Logs page and logging integrations
     pub(crate) fn refused(&self, key: &KeyContext, req: &Value, error: &LlmError) {
         let model = req["model"].as_str().unwrap_or_default();
@@ -548,6 +563,7 @@ impl Gateway {
                             retryable: true,
                             error,
                             retry_after,
+                            ..
                         }) => {
                             last_err = Some(error);
                             if attempt < self.max_retries {
@@ -704,6 +720,16 @@ async fn relay(
         .body(Body::from_stream(body))
         .expect("headers came from a valid response");
     Ok(answered_by(out, d))
+}
+
+/// One model's connection test
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ModelCheck {
+    /// The provider's name for the model
+    pub model: String,
+    pub latency_ms: u64,
+    /// What went wrong, as the provider said it; null = it answered
+    pub error: Option<String>,
 }
 
 /// Says which model and provider answered: after a fallback, not the ones asked for

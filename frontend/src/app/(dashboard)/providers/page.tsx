@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { CircleCheck, CircleX, LoaderCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/api/client";
 import {
   useCreateProvider,
   useDeleteProvider,
   useProviders,
+  useTestProvider,
   useUpdateProvider,
   type NewProvider,
   type Provider,
@@ -44,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatLatency } from "@/lib/format";
 import { Can, useCan } from "@/lib/permissions";
 
 const kindLabels: Record<ProviderKind, string> = {
@@ -178,6 +180,7 @@ function Providers() {
                     >
                       {provider.enabled ? "Disable" : "Enable"}
                     </Button>
+                    <TestProviderButton provider={provider} />
                     <ProviderDialog provider={provider} />
                     <DeleteProviderButton provider={provider} />
                   </TableCell>
@@ -434,6 +437,75 @@ function DeleteProviderButton({ provider }: { provider: Provider }) {
             }
           >
             Delete provider
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Tries every model on the provider, so a bad key or model name shows before a demo does */
+function TestProviderButton({ provider }: { provider: Provider }) {
+  const test = useTestProvider();
+  const run = () => test.mutate(provider.id);
+  const failed = test.data?.filter((c) => c.error).length ?? 0;
+
+  return (
+    <Dialog onOpenChange={(open) => open && run()}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" />}>Test</DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Test “{provider.name}”</DialogTitle>
+          <DialogDescription>
+            Sends each model on this provider a tiny real request with its key. Costs a few
+            tokens per model; isn&apos;t logged or charged to anyone.
+          </DialogDescription>
+        </DialogHeader>
+        {test.isPending ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" />
+            Testing…
+          </p>
+        ) : test.isError ? (
+          <p className="text-sm text-destructive">{errorMessage(test.error)}</p>
+        ) : test.data?.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No models use this provider yet. Add one on the Models page, then test again.
+          </p>
+        ) : (
+          test.data && (
+            <div className="space-y-3">
+              <p className="text-sm font-medium">
+                {failed === 0
+                  ? `All ${test.data.length} model${test.data.length === 1 ? "" : "s"} answered.`
+                  : `${failed} of ${test.data.length} failed.`}
+              </p>
+              <ul className="space-y-2">
+                {test.data.map((c) => (
+                  <li key={c.model} className="flex gap-2 text-sm">
+                    {c.error ? (
+                      <CircleX className="mt-0.5 size-4 shrink-0 text-destructive" aria-label="Failed" />
+                    ) : (
+                      <CircleCheck
+                        className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        aria-label="Answered"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <span className="font-mono">{c.model}</span>
+                      <span className="text-muted-foreground"> · {formatLatency(c.latency_ms)}</span>
+                      {c.error && <p className="break-words text-destructive">{c.error}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )
+        )}
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
+          <Button onClick={run} disabled={test.isPending}>
+            Test again
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -6,6 +6,7 @@ export type Provider = components["schemas"]["Provider"];
 export type NewProvider = components["schemas"]["NewProvider"];
 export type UpdateProvider = components["schemas"]["UpdateProvider"];
 export type ProviderKind = components["schemas"]["ProviderKind"];
+export type ModelCheck = components["schemas"]["ModelCheck"];
 
 export const providerKeys = {
   all: ["providers"] as const,
@@ -41,5 +42,13 @@ export function useDeleteProvider() {
     mutationFn: (id: number) =>
       unwrap(api.DELETE("/api/v1/providers/{id}", { params: { path: { id } } })),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: providerKeys.all }),
+  });
+}
+
+/** A tiny real request to each model on the provider */
+export function useTestProvider() {
+  return useMutation({
+    mutationFn: (id: number) =>
+      unwrap(api.POST("/api/v1/providers/{id}/test", { params: { path: { id } } })),
   });
 }
