@@ -1090,7 +1090,7 @@ export interface components {
             updated_at: string;
         };
         /** @enum {string} */
-        ProviderKind: "openai_compatible" | "anthropic";
+        ProviderKind: "openai_compatible" | "anthropic" | "bedrock" | "vertex";
         RegenerateApiKey: {
             /**
              * Format: int32

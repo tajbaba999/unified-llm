@@ -17,6 +17,8 @@ frontend/next-env.d.ts
 # Misc
 .DS_Store
 *.pem
+# Throwaway keys that only tests use
+!backend/crates/gateway/src/providers/testdata/*.pem
 npm-debug.log*
 
 

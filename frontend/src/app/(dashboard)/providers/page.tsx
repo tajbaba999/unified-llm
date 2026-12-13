@@ -49,11 +49,50 @@ import { Can, useCan } from "@/lib/permissions";
 const kindLabels: Record<ProviderKind, string> = {
   openai_compatible: "OpenAI-compatible",
   anthropic: "Anthropic",
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
 };
 const kindItems = (Object.keys(kindLabels) as ProviderKind[]).map((value) => ({
   value,
   label: kindLabels[value],
 }));
+
+const kindHints: Partial<Record<ProviderKind, string>> = {
+  bedrock:
+    "Key: a Bedrock API key. Claude model IDs (us.anthropic.claude-…) use Bedrock's own API, other models its OpenAI-compatible one.",
+  vertex:
+    "Key: a service-account key (JSON) with the Vertex AI User role. Claude models (claude-…@date) use Vertex's own API, Gemini (google/gemini-…) its OpenAI-compatible one. For the global region use https://aiplatform.googleapis.com/v1/projects/PROJECT/locations/global.",
+};
+
+// Fill the form for a common provider; anything else is "OpenAI-compatible" with its own URL
+const presets: { label: string; kind: ProviderKind; baseUrl: string; hint?: string }[] = [
+  { label: "OpenAI", kind: "openai_compatible", baseUrl: "https://api.openai.com/v1" },
+  { label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com/v1" },
+  {
+    label: "Azure OpenAI",
+    kind: "openai_compatible",
+    baseUrl: "https://YOUR-RESOURCE.openai.azure.com/openai/v1",
+    hint: "Use your resource's key. A model's provider model name is your Azure deployment name.",
+  },
+  {
+    label: "Google Gemini",
+    kind: "openai_compatible",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    hint: "Use a Gemini API key from Google AI Studio. Model names like gemini-2.5-flash.",
+  },
+  {
+    label: "Amazon Bedrock",
+    kind: "bedrock",
+    baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+  },
+  {
+    label: "Google Vertex AI",
+    kind: "vertex",
+    baseUrl:
+      "https://us-central1-aiplatform.googleapis.com/v1/projects/YOUR-PROJECT/locations/us-central1",
+  },
+];
+const presetItems = presets.map((p) => ({ value: p.label, label: p.label }));
 
 export default function ProvidersPage() {
   if (!useCan("settings:read")) return <NoAccess />;
@@ -82,8 +121,9 @@ function Providers() {
         <div>
           <h1 className="text-2xl font-semibold">Providers</h1>
           <p className="text-sm text-muted-foreground">
-            Where requests go: OpenAI, Anthropic and compatible servers. API keys are stored
-            encrypted — only the last 4 characters are ever shown.
+            Where requests go: OpenAI, Anthropic, Azure, Gemini, Bedrock, Vertex and
+            compatible servers. Keys are stored encrypted — only the last 4 characters are ever
+            shown.
           </p>
         </div>
         <Can permission="settings:write">
@@ -159,6 +199,8 @@ function ProviderDialog({ provider }: { provider?: Provider }) {
   const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? "https://api.openai.com/v1");
   const [apiKey, setApiKey] = useState("");
   const [removeKey, setRemoveKey] = useState(false);
+  const [presetHint, setPresetHint] = useState<string>();
+  const hint = presetHint ?? kindHints[kind];
   const create = useCreateProvider();
   const update = useUpdateProvider();
   const pending = create.isPending || update.isPending;
@@ -172,9 +214,19 @@ function ProviderDialog({ provider }: { provider?: Provider }) {
       setBaseUrl(provider?.base_url ?? "https://api.openai.com/v1");
       setApiKey("");
       setRemoveKey(false);
+      setPresetHint(undefined);
       create.reset();
       update.reset();
     }
+  }
+
+  function applyPreset(label: string) {
+    const preset = presets.find((p) => p.label === label);
+    if (!preset) return;
+    setKind(preset.kind);
+    setBaseUrl(preset.baseUrl);
+    setPresetHint(preset.hint);
+    if (!name.trim()) setName(label.toLowerCase().replace(/ /g, "-"));
   }
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -221,6 +273,23 @@ function ProviderDialog({ provider }: { provider?: Provider }) {
                 The base URL goes up to the version, e.g. https://api.openai.com/v1
               </DialogDescription>
             </DialogHeader>
+            {!editing && (
+              <Field>
+                <FieldLabel htmlFor="provider-preset">Start from</FieldLabel>
+                <Select items={presetItems} onValueChange={(v) => v && applyPreset(v as string)}>
+                  <SelectTrigger id="provider-preset">
+                    <SelectValue placeholder="Pick a provider to fill in its URL" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {presetItems.map((p) => (
+                      <SelectItem key={p.value} value={p.value}>
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field>
               <FieldLabel htmlFor="provider-name">Name</FieldLabel>
               <Input
@@ -236,7 +305,11 @@ function ProviderDialog({ provider }: { provider?: Provider }) {
               <Select
                 items={kindItems}
                 value={kind}
-                onValueChange={(k) => k && setKind(k as ProviderKind)}
+                onValueChange={(k) => {
+                  if (!k) return;
+                  setKind(k as ProviderKind);
+                  setPresetHint(undefined);
+                }}
               >
                 <SelectTrigger id="provider-kind">
                   <SelectValue />
@@ -260,24 +333,46 @@ function ProviderDialog({ provider }: { provider?: Provider }) {
                 onChange={(e) => setBaseUrl(e.target.value)}
                 required
               />
+              {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
             </Field>
             <Field>
-              <FieldLabel htmlFor="provider-key">API key</FieldLabel>
-              <Input
-                id="provider-key"
-                type="password"
-                autoComplete="off"
-                placeholder={
-                  editing
-                    ? provider.api_key_last4
+              <FieldLabel htmlFor="provider-key">
+                {kind === "vertex" ? "Service-account key (JSON)" : "API key"}
+              </FieldLabel>
+              {kind === "vertex" ? (
+                // The whole downloaded JSON file; stored encrypted like any key
+                <textarea
+                  id="provider-key"
+                  rows={4}
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
+                  placeholder={
+                    editing && provider.api_key_last4
                       ? "Leave blank to keep the current key"
-                      : "No key stored"
-                    : "Leave blank for servers with no key"
-                }
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                disabled={removeKey}
-              />
+                      : '{ "type": "service_account", … }'
+                  }
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  disabled={removeKey}
+                />
+              ) : (
+                <Input
+                  id="provider-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={
+                    editing
+                      ? provider.api_key_last4
+                        ? "Leave blank to keep the current key"
+                        : "No key stored"
+                      : "Leave blank for servers with no key"
+                  }
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  disabled={removeKey}
+                />
+              )}
               {editing && provider.api_key_last4 && (
                 <label className="flex items-center gap-2 text-sm text-muted-foreground">
                   <input

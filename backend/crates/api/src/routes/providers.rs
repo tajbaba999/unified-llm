@@ -40,17 +40,31 @@ fn clean_base_url(url: &str) -> AppResult<String> {
     Ok(url.to_string())
 }
 
-/// (encrypted key, last 4 characters), or `None` for an empty key
-fn seal(secrets: &SecretBox, key: &str) -> Option<(String, String)> {
+/// (encrypted key, last 4 characters), or `None` for an empty key. A JSON key must be a Google
+/// service account's (Vertex AI); its last 4 come from its key ID.
+fn seal(secrets: &SecretBox, key: &str) -> AppResult<Option<(String, String)>> {
     let key = key.trim();
     if key.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let last4 = key
+    let shown = if key.starts_with('{') {
+        let v: serde_json::Value = serde_json::from_str(key).unwrap_or_default();
+        let field = |k: &str| v[k].as_str().filter(|s| !s.is_empty());
+        if field("client_email").is_none() || field("private_key").is_none() {
+            return Err(AppError::BadRequest(
+                "That JSON isn't a Google service-account key (needs client_email and private_key)"
+                    .into(),
+            ));
+        }
+        field("private_key_id").unwrap_or(key).to_string()
+    } else {
+        key.to_string()
+    };
+    let last4 = shown
         .chars()
-        .skip(key.chars().count().saturating_sub(4))
+        .skip(shown.chars().count().saturating_sub(4))
         .collect();
-    Some((secrets.encrypt(key), last4))
+    Ok(Some((secrets.encrypt(key), last4)))
 }
 
 /// List providers
@@ -78,10 +92,10 @@ pub async fn create_provider(
     p.require(Permission::SettingsWrite)?;
     let name = clean_name(&body.name)?;
     let base_url = clean_base_url(&body.base_url)?;
-    let sealed = body
-        .api_key
-        .as_deref()
-        .and_then(|k| seal(&state.secrets, k));
+    let sealed = match body.api_key.as_deref() {
+        Some(k) => seal(&state.secrets, k)?,
+        None => None,
+    };
     let (encrypted, last4) = sealed.unzip();
 
     let sql = format!(
@@ -124,11 +138,11 @@ pub async fn update_provider(
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let base_url = body.base_url.as_deref().map(clean_base_url).transpose()?;
     let key_changed = body.api_key.is_some();
-    let (encrypted, last4) = body
-        .api_key
-        .as_deref()
-        .and_then(|k| seal(&state.secrets, k))
-        .unzip();
+    let sealed = match body.api_key.as_deref() {
+        Some(k) => seal(&state.secrets, k)?,
+        None => None,
+    };
+    let (encrypted, last4) = sealed.unzip();
 
     let sql = format!(
         "UPDATE providers SET name = COALESCE($2, name), kind = COALESCE($3, kind),
@@ -196,4 +210,22 @@ pub async fn delete_provider(
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seal_shows_the_right_last4_and_checks_json_keys() {
+        let secrets = SecretBox::from_hex(&"00".repeat(32)).unwrap();
+        let last4 = |k: &str| seal(&secrets, k).map(|s| s.map(|(_, l)| l));
+
+        assert_eq!(last4(" sk-abcd1234 ").unwrap().as_deref(), Some("1234"));
+        assert_eq!(last4("  ").unwrap(), None);
+        let vertex = r#"{"client_email":"gw@p.iam","private_key":"-----BEGIN…","private_key_id":"9f3e77c1"}"#;
+        assert_eq!(last4(vertex).unwrap().as_deref(), Some("77c1"));
+        assert!(last4(r#"{"client_email":"gw@p.iam"}"#).is_err());
+        assert!(last4("{not json").is_err());
+    }
 }

@@ -28,7 +28,7 @@ use crate::{
     events,
     limits::{InFlight, RateLimiter},
     metrics::Metrics,
-    providers::{self, Api, Failure, Payload, Upstream, anthropic},
+    providers::{self, Api, Failure, Payload, Upstream, anthropic, bedrock},
     registry::{self, Deployment},
     spend, sse,
 };
@@ -500,10 +500,18 @@ async fn relay(
         return Ok(Json(body).into_response());
     }
 
-    let streaming = ct.starts_with("text/event-stream");
+    let aws_stream = ct.starts_with("application/vnd.amazon.eventstream");
+    let streaming = aws_stream || ct.starts_with("text/event-stream");
+    let content_type = match aws_stream {
+        true => Some(HeaderValue::from_static("text/event-stream")),
+        false => content_type,
+    };
     let usage = Arc::new(Mutex::new((0u64, 0u64)));
     let seen = usage.clone();
-    let bytes = resp.bytes_stream();
+    let bytes = match aws_stream {
+        true => bedrock::to_sse(Box::pin(resp.bytes_stream())).boxed(),
+        false => resp.bytes_stream().boxed(),
+    };
     let body = if streaming {
         // Running totals: Anthropic's message_start then message_delta, the Responses API's
         // response.completed, OpenAI's usage chunk
@@ -572,8 +580,8 @@ fn respond(
             let in_cost = d.input_cost_per_mtok;
             let out_cost = d.output_cost_per_mtok;
 
-            let body = match d.kind {
-                ProviderKind::OpenAiCompatible => {
+            let body = match providers::speaks_anthropic(d) {
+                false => {
                     // Usage arrives in a final chunk (we forced stream_options.include_usage on).
                     // Capture it for cost, and hide that chunk unless the caller asked for it.
                     let usage = Arc::new(Mutex::new((0u64, 0u64)));
@@ -623,13 +631,19 @@ fn respond(
                         }));
                     Body::from_stream(out)
                 }
-                ProviderKind::Anthropic => {
+                true => {
+                    // Claude on Bedrock streams in AWS's binary format, the rest in SSE
+                    let events = if d.kind == ProviderKind::Bedrock {
+                        bedrock::events(bytes).boxed()
+                    } else {
+                        sse::events(bytes).boxed()
+                    };
                     let conv = Arc::new(Mutex::new(anthropic::StreamConverter::new(
                         &model,
                         client_wants_usage,
                     )));
                     let conv_end = conv.clone();
-                    let chunks = sse::events(bytes)
+                    let chunks = events
                         .flat_map(move |ev| {
                             let out: Vec<Result<Bytes, reqwest::Error>> = match ev {
                                 Ok(ev) => conv
@@ -687,6 +701,21 @@ mod relay_tests {
         event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hi\"}}\n\n\
         event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n";
 
+    fn deployment(url: &str, model: &str) -> Deployment {
+        Deployment {
+            deployment_id: 1,
+            model: model.into(),
+            provider: "p".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            base_url: url.into(),
+            api_key: None,
+            upstream_model: "upstream-name".into(),
+            weight: 1,
+            input_cost_per_mtok: None,
+            output_cost_per_mtok: None,
+        }
+    }
+
     /// The tokens recorded in Prometheus for `model`
     fn tokens(gw: &Gateway, model: &str, kind: &str) -> String {
         let label = |k: &str, v: &str| format!("{k}=\"{v}\"");
@@ -710,7 +739,19 @@ mod relay_tests {
             .route("/json", post(|| async {
                 Json(json!({ "model": "upstream-name", "usage": { "input_tokens": 3, "output_tokens": 4 } }))
             }))
-            .route("/audio", post(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], vec![1u8, 2, 3]) }));
+            .route("/audio", post(|| async { ([(header::CONTENT_TYPE, "audio/mpeg")], vec![1u8, 2, 3]) }))
+            .route("/aws", post(|| async {
+                use crate::providers::bedrock::tests::{chunk, frame};
+                let events = [
+                    json!({ "type": "message_start", "message": { "id": "msg_1",
+                            "usage": { "input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 1 } } }),
+                    json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "hi" } }),
+                    json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 7 } }),
+                    json!({ "type": "message_stop" }),
+                ];
+                let body: Vec<u8> = events.iter().flat_map(|e| frame(&chunk(e))).collect();
+                ([(header::CONTENT_TYPE, "application/vnd.amazon.eventstream")], body)
+            }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -726,18 +767,7 @@ mod relay_tests {
         let relay_from = |path: &'static str, model: &'static str| {
             let (url, rec) = (url.clone(), rec.clone());
             async move {
-                let d = Deployment {
-                    deployment_id: 1,
-                    model: model.into(),
-                    provider: "p".into(),
-                    kind: ProviderKind::OpenAiCompatible,
-                    base_url: url.clone(),
-                    api_key: None,
-                    upstream_model: "upstream-name".into(),
-                    weight: 1,
-                    input_cost_per_mtok: None,
-                    output_cost_per_mtok: None,
-                };
+                let d = deployment(&url, model);
                 let resp = Client::new()
                     .post(format!("{url}{path}"))
                     .send()
@@ -779,6 +809,38 @@ mod relay_tests {
         // Anything else is passed on as it is
         let (ct, body) = relay_from("/audio", "m-audio").await;
         assert_eq!((ct.as_str(), &body[..]), ("audio/mpeg", &[1u8, 2, 3][..]));
+
+        // Bedrock's binary stream reaches Anthropic callers as SSE, tokens counted
+        let (ct, body) = relay_from("/aws", "m-aws").await;
+        assert_eq!(ct, "text/event-stream");
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("event: message_start\ndata: {"), "{body}");
+        assert!(body.contains("event: message_delta\n"));
+        assert_eq!(tokens(&gw, "m-aws", "prompt"), "15");
+        assert_eq!(tokens(&gw, "m-aws", "completion"), "7");
+
+        // and OpenAI callers (chat) as OpenAI chunks
+        let d = Deployment {
+            kind: ProviderKind::Bedrock,
+            upstream_model: "us.anthropic.claude-x-v1:0".into(),
+            ..deployment(&url, "m-chat")
+        };
+        let resp = Client::new()
+            .post(format!("{url}/aws"))
+            .send()
+            .await
+            .unwrap();
+        let out = respond(&rec, &d, Upstream::Stream(resp), Instant::now(), false);
+        let body = axum::body::to_bytes(out.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            body.contains("\"chat.completion.chunk\"") && body.contains("\"content\":\"hi\""),
+            "{body}"
+        );
+        assert!(body.ends_with("data: [DONE]\n\n"));
+        assert_eq!(tokens(&gw, "m-chat", "prompt"), "15");
     }
 }
 
