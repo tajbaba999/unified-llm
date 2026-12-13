@@ -56,6 +56,15 @@ struct Row {
     output_cost_per_mtok: Option<f64>,
 }
 
+/// Whether the model exists and is enabled, without loading its deployments
+pub async fn is_enabled(db: &PgPool, name: &str) -> Result<bool, LlmError> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM models WHERE name = $1 AND enabled)")
+        .bind(name)
+        .fetch_one(db)
+        .await
+        .map_err(LlmError::internal)
+}
+
 /// `None` when the model doesn't exist or is disabled. `deployments` may be empty when every
 /// deployment is disabled or cooling down — the caller then moves on to the model's fallbacks.
 pub async fn find(

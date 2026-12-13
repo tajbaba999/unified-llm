@@ -18,6 +18,8 @@ REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
 } > .env
 chmod 600 .env
 
+profiles=() # bundled containers to start
+
 # Database: external if DATABASE_URL is set, otherwise the bundled Postgres container
 if grep -q '^DATABASE_URL=.' .env; then
   echo "Database: external (DATABASE_URL)"
@@ -27,11 +29,22 @@ else
     echo "❌ Set /unified-llm/DATABASE_URL (external database) or /unified-llm/POSTGRES_PASSWORD (bundled Postgres)"
     exit 1
   fi
-  {
-    echo "COMPOSE_PROFILES=local-db"
-    echo "DATABASE_URL=postgres://postgres:$PG_PASSWORD@db:5432/unified_llm"
-  } >> .env
+  echo "DATABASE_URL=postgres://postgres:$PG_PASSWORD@db:5432/unified_llm" >> .env
+  profiles+=(local-db)
   echo "Database: bundled Postgres"
+fi
+
+# Redis: yours if REDIS_URL is set, otherwise the bundled Redis container
+if grep -q '^REDIS_URL=.' .env; then
+  echo "Redis: external (REDIS_URL)"
+else
+  echo "REDIS_URL=redis://redis:6379" >> .env
+  profiles+=(local-redis)
+  echo "Redis: bundled container"
+fi
+
+if [ ${#profiles[@]} -gt 0 ]; then
+  echo "COMPOSE_PROFILES=$(IFS=,; echo "${profiles[*]}")" >> .env
 fi
 
 # Stop here, with the current version still running, if a required setting is missing

@@ -1,6 +1,8 @@
 # Production stack on EC2. ${...} values come from deploy/.env, which deploy.sh writes.
 # Database: external if /unified-llm/DATABASE_URL is set, otherwise bundled Postgres
 # (deploy.sh turns on the local-db profile and builds DATABASE_URL for it).
+# Redis: likewise, yours if /unified-llm/REDIS_URL is set, otherwise the bundled container
+# (the local-redis profile).
 name: unified-llm
 
 services:
@@ -23,6 +25,7 @@ services:
   # so no persistence; when full, the least recently used keys go first.
   redis:
     image: redis:7-alpine
+    profiles: ["local-redis"]
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no",
               "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
@@ -41,18 +44,15 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       COOKIE_SECURE: "true"
-      # The bundled container, unless /unified-llm/REDIS_URL points elsewhere (e.g. ElastiCache)
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-<<<<<<< HEAD
+      # Yours from /unified-llm/REDIS_URL, else the bundled container (deploy.sh fills it in)
+      REDIS_URL: ${REDIS_URL}
       # Response cache TTL in seconds; 0 = off. Set /unified-llm/LLM_CACHE_TTL_SECS to turn it on.
       LLM_CACHE_TTL_SECS: ${LLM_CACHE_TTL_SECS:-0}
-=======
       # Slack incoming webhook for budget alerts (80% / 100%); unset = log only.
       # Store it as the SecureString /unified-llm/ALERT_WEBHOOK_URL.
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       # Delete request logs older than this many days (hourly); unset = keep forever
       REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-}
->>>>>>> main
       RUST_LOG: info
     depends_on:
       db:
@@ -60,6 +60,7 @@ services:
         required: false # ignored when using an external database
       redis:
         condition: service_healthy
+        required: false # ignored when using your own Redis
 
   web:
     image: ${REGISTRY}/unified-llm-web:${TAG}

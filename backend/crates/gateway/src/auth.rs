@@ -32,19 +32,8 @@ pub struct KeyContext {
 }
 
 impl KeyContext {
-<<<<<<< HEAD
     pub(crate) fn master() -> Self {
-        Self {
-            key_id: None,
-            user_id: None,
-            team_id: None,
-            key_models: vec![],
-            team_models: vec![],
-        }
-=======
-    fn master() -> Self {
         Self::default()
->>>>>>> main
     }
 
     /// Empty list = no restriction. Entries may be exact (`openai/gpt-4o`),
@@ -164,6 +153,18 @@ impl KeyRow {
             model_spend: self.model_spend.0,
             in_flight: in_flight.map(Arc::new),
             ..KeyContext::default()
+        }
+    }
+}
+
+#[cfg(test)]
+impl KeyContext {
+    /// A key whose budget for `model` is used up
+    pub(crate) fn out_of_budget_for(model: &str) -> Self {
+        Self {
+            model_max_budget: HashMap::from([(model.into(), 1.0)]),
+            model_spend: HashMap::from([(model.into(), 1.0)]),
+            ..Self::default()
         }
     }
 }

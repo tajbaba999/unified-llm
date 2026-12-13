@@ -1,6 +1,7 @@
-# Local stack. Pick a database:
-#   Bundled Postgres:  docker compose --profile local-db up -d
-#   Your own (Neon…):  set DATABASE_URL (root .env or shell), then: docker compose up -d
+# Local stack. For the database and Redis, use the bundled container (its profile) or your own
+# (set DATABASE_URL / REDIS_URL in the root .env or shell, and leave its profile off):
+#   All bundled:   docker compose --profile local-db --profile local-redis up -d
+#   Your own both: docker compose up -d
 services:
   db:
     image: postgres:17
@@ -25,6 +26,7 @@ services:
   # so no persistence; when full, the least recently used keys go first.
   redis:
     image: redis:7-alpine
+    profiles: ["local-redis"] # only starts with --profile local-redis
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no",
               "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
@@ -43,13 +45,11 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@db:5432/unified_llm}
       # Dev-only, same as backend/.env.example
       ULLM_ENCRYPTION_KEY: b1e67c654116850233fda0b222e2d6689229db4016658d32ffb019fbb6c18695
+      # Bundled Redis unless you set REDIS_URL to your own
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-<<<<<<< HEAD
       LLM_CACHE_TTL_SECS: ${LLM_CACHE_TTL_SECS:-0} # response cache; 0 = off
-=======
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-} # Slack webhook for budget alerts; unset = log only
       REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-} # unset = keep request logs forever
->>>>>>> main
       RUST_LOG: info
     ports:
       - "8000:8000"
@@ -59,6 +59,7 @@ services:
         required: false # ignored when the bundled database isn't started
       redis:
         condition: service_healthy
+        required: false # ignored when the bundled Redis isn't started
     restart: unless-stopped
 
   web:

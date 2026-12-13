@@ -245,13 +245,15 @@ impl Gateway {
     {
         let started = Instant::now();
         let model = req["model"].as_str().unwrap_or_default().to_string();
-        // A hit skips the model checks in `call`, so a key may only read models it can use
-        if !key.allows_model(&model) {
+        // A hit skips the checks in `call`, so a key only reads models it may use (allowlist and
+        // per-model budget) and that are still enabled; otherwise `call` returns the error
+        if key.may_use(&model).is_err() {
             return call(req).await;
         }
         let cache_key = cache::key(endpoint, &req);
         if ctl.read
             && let Some(body) = self.cache.get(&cache_key).await
+            && self.still_enabled(&model).await
         {
             // No provider call: no cost, and no tokens against TPM
             Recorder::new(self, key).record(
@@ -285,6 +287,21 @@ impl Gateway {
             .headers
             .insert(cache::HEADER, HeaderValue::from_static("miss"));
         Ok(Response::from_parts(parts, Body::from(body)))
+    }
+
+    /// Before serving a cache hit: is the model still on? Only a definite "no" refuses the hit;
+    /// a failed check is logged and the hit served (the key was just authenticated, so the
+    /// database is up and this is rare).
+    async fn still_enabled(&self, model: &str) -> bool {
+        registry::is_enabled(&self.db, model)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    "checking that {model} is enabled for a cache hit failed: {}",
+                    e.message
+                );
+                true
+            })
     }
 
     /// Tries the requested model, retrying temporary failures, then each of its fallbacks.
@@ -681,8 +698,11 @@ mod cache_tests {
         let Some(redis) = crate::limits::redis_from_env().await else {
             return;
         };
-        // Never connects: this test's spend/event writes just log errors
-        let db = PgPool::connect_lazy("postgres://localhost:1/none").unwrap();
+        // Never connects: this test's DB calls fail fast and just log errors
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(100))
+            .connect_lazy("postgres://localhost:1/none")
+            .unwrap();
         let secrets = Arc::new(SecretBox::from_hex(&"00".repeat(32)).unwrap());
         let mut gw = Gateway::new(db, secrets, Arc::default(), Arc::new(Metrics::new()), None);
         gw.cache = Cache::new(Some(redis), 60);
@@ -731,5 +751,20 @@ mod cache_tests {
         fresh["cache"] = json!({ "no-cache": true });
         assert_eq!(header(&send(fresh).await.unwrap()), "miss");
         assert_eq!(calls.load(Ordering::SeqCst), calls_before + 1);
+
+        // A key out of budget for the model gets no hit: the call path (which rejects it in
+        // real use) runs instead
+        let broke = KeyContext::out_of_budget_for("m");
+        let mut again = req.clone();
+        let ctl = gw.cache.control(&mut again).unwrap();
+        let resp = gw
+            .cached("chat", again, &broke, ctl, provider)
+            .await
+            .unwrap();
+        assert!(
+            resp.headers().get(cache::HEADER).is_none(),
+            "bypassed the cache"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), calls_before + 2);
     }
 }
