@@ -19,8 +19,7 @@ use crate::{
     state::AppState,
 };
 
-const PROVIDER_COLS: &str =
-    "id, name, kind, base_url, api_key_last4, enabled, created_at, updated_at";
+const PROVIDER_COLS: &str = "id, name, kind, base_url, api_key_last4, enabled, last_test_ok, last_tested_at, created_at, updated_at";
 
 fn clean_name(name: &str) -> AppResult<&str> {
     let name = name.trim();
@@ -251,8 +250,15 @@ pub async fn test_provider(
     if !exists {
         return Err(AppError::NotFound);
     }
-    ullm_gateway::test_provider(&gw, id)
+    let results = ullm_gateway::test_provider(&gw, id)
         .await
-        .map(Json)
-        .map_err(AppError::Internal)
+        .map_err(AppError::Internal)?;
+    // Remember the outcome for the health badge; a provider with no models stays "untested".
+    let ok = (!results.is_empty()).then(|| results.iter().all(|c| c.error.is_none()));
+    sqlx::query("UPDATE providers SET last_test_ok = $1, last_tested_at = now() WHERE id = $2")
+        .bind(ok)
+        .bind(id)
+        .execute(&db)
+        .await?;
+    Ok(Json(results))
 }

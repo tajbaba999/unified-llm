@@ -54,6 +54,11 @@ export function UsageAnalytics() {
               value={count(data.totals.prompt_tokens + data.totals.completion_tokens)}
             />
             <Stat label="Spend" value={formatMoney(data.totals.cost_usd)} />
+            <Stat
+              label="Cache hits"
+              value={hitRate(data.totals.requests, data.totals.cache_hits)}
+              sub={cacheSub(data.totals.cache_hits, data.totals.cache_savings)}
+            />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -93,6 +98,16 @@ export function UsageAnalytics() {
 function errorRate(requests: number, errors: number) {
   if (requests === 0) return "—";
   return `${((errors / requests) * 100).toFixed(1)}% of requests`;
+}
+
+function hitRate(requests: number, hits: number) {
+  if (requests === 0) return "0%";
+  return `${((hits / requests) * 100).toFixed(1)}%`;
+}
+
+function cacheSub(hits: number, savings: number) {
+  const label = `${count(hits)} ${hits === 1 ? "hit" : "hits"}`;
+  return savings > 0 ? `${label} · ~${formatMoney(savings)} saved` : label;
 }
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {

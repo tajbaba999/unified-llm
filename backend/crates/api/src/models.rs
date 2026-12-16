@@ -320,6 +320,9 @@ pub struct Provider {
     #[schema(example = "x7Qa")]
     pub api_key_last4: Option<String>,
     pub enabled: bool,
+    /// Result of the last Test: `true` healthy, `false` failing, `null` never tested
+    pub last_test_ok: Option<bool>,
+    pub last_tested_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
