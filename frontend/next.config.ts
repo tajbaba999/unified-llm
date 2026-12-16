@@ -18,6 +18,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/api/v1/:path*", destination: `${API_URL}/api/v1/:path*` },
+      { source: "/benchmarks", destination: "/benchmarks.html" },
     ];
   },
 };

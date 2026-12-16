@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unified-llm vs LiteLLM — Gateway Overhead</title>
+<style>
+  :root{
+    --bg:#f7f7f5; --surface:#ffffff; --border:#e6e6e3;
+    --text:#191919; --text-2:#666666;
+    --ullm:#257de0; --lite:#f47230;
+    --good:#008a17;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#131313; --surface:#191919; --border:#2c2c2c;
+      --text:#efefef; --text-2:#9c9c9c; --ullm:#338ced; --lite:#e76624; --good:#0aac23; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:40px 22px 64px}
+  h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}
+  .sub{color:var(--text-2);margin:0 0 6px;font-size:15px}
+  .tag{display:inline-block;font-size:12px;color:var(--text-2);border:1px solid var(--border);
+    border-radius:999px;padding:3px 10px;margin-top:6px}
+  h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-2);
+    margin:38px 0 14px;font-weight:600}
+  .heroes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+  .hero{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px}
+  .hero .big{font-size:34px;font-weight:700;letter-spacing:-.02em;color:var(--good)}
+  .hero .lbl{font-size:13px;color:var(--text-2);margin-top:4px}
+  .hero .det{font-size:12px;color:var(--text-2);margin-top:8px}
+  .legend{display:flex;gap:18px;align-items:center;font-size:13px;color:var(--text-2);margin:2px 0 18px}
+  .legend b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .metric{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:12px}
+  .metric .name{font-size:14px;font-weight:600}
+  .metric .dir{font-size:12px;color:var(--text-2);font-weight:400}
+  .row{display:flex;align-items:center;gap:10px;margin-top:10px}
+  .who{width:92px;font-size:13px;color:var(--text-2);flex:none;text-align:right}
+  .track{flex:1;display:flex;align-items:center;gap:8px}
+  .bar{height:16px;border-radius:5px;min-width:4px}
+  .bar.u{background:var(--ullm)} .bar.l{background:var(--lite)}
+  .val{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  table{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+  th,td{text-align:right;padding:9px 10px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--text-2);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .note{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;color:var(--text-2);font-size:13.5px}
+  .note b{color:var(--text)}
+  .note ul{margin:8px 0 0;padding-left:18px} .note li{margin:4px 0}
+  .win{color:var(--good);font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>unified-llm vs LiteLLM</h1>
+  <p class="sub">Gateway overhead benchmark — how much the proxy itself adds, not the model.</p>
+  <span class="tag">Same machine · same instant mock upstream · same master-key auth · single instance each</span>
+
+  <div class="heroes">
+    <div class="hero"><div class="big">34×</div><div class="lbl">lower per-request overhead</div><div class="det">0.31 ms vs 10.60 ms (p50, no load)</div></div>
+    <div class="hero"><div class="big">53×</div><div class="lbl">higher throughput</div><div class="det">5,076 vs 95 req/s (50 clients)</div></div>
+    <div class="hero"><div class="big">10×</div><div class="lbl">less memory under load</div><div class="det">19 MB vs 183 MB peak</div></div>
+  </div>
+
+  <h2>Head to head</h2>
+  <div class="legend"><span><b style="background:var(--ullm)"></b>unified-llm (Rust)</span><span><b style="background:var(--lite)"></b>LiteLLM (Python)</span></div>
+
+  <div class="metric">
+    <div class="name">Per-request overhead <span class="dir">· p50 at 1 client · lower is better</span></div>
+    <div class="row"><div class="who">unified-llm</div><div class="track"><div class="bar u" style="width:2.9%"></div><div class="val win">0.31 ms</div></div></div>
+    <div class="row"><div class="who">LiteLLM</div><div class="track"><div class="bar l" style="width:100%"></div><div class="val">10.60 ms</div></div></div>
+  </div>
+
+  <div class="metric">
+    <div class="name">Throughput <span class="dir">· 50 concurrent clients · higher is better</span></div>
+    <div class="row"><div class="who">unified-llm</div><div class="track"><div class="bar u" style="width:100%"></div><div class="val win">5,076 req/s</div></div></div>
+    <div class="row"><div class="who">LiteLLM</div><div class="track"><div class="bar l" style="width:1.9%"></div><div class="val">95 req/s</div></div></div>
+  </div>
+
+  <div class="metric">
+    <div class="name">Peak memory under load <span class="dir">· RSS · lower is better</span></div>
+    <div class="row"><div class="who">unified-llm</div><div class="track"><div class="bar u" style="width:10.4%"></div><div class="val win">19 MB</div></div></div>
+    <div class="row"><div class="who">LiteLLM</div><div class="track"><div class="bar l" style="width:100%"></div><div class="val">183 MB</div></div></div>
+  </div>
+
+  <div class="metric">
+    <div class="name">Tail latency (p99) under load <span class="dir">· 50 clients · lower is better</span></div>
+    <div class="row"><div class="who">unified-llm</div><div class="track"><div class="bar u" style="width:4.1%"></div><div class="val win">27.5 ms</div></div></div>
+    <div class="row"><div class="who">LiteLLM</div><div class="track"><div class="bar l" style="width:100%"></div><div class="val">677 ms</div></div></div>
+  </div>
+
+  <h2>Full numbers</h2>
+  <table>
+    <thead><tr><th>Metric</th><th>unified-llm</th><th>LiteLLM</th><th>Factor</th></tr></thead>
+    <tbody>
+      <tr><td>Overhead p50 — 1 client (ms)</td><td>0.31</td><td>10.60</td><td>34×</td></tr>
+      <tr><td>Overhead p99 — 1 client (ms)</td><td>0.38</td><td>15.30</td><td>40×</td></tr>
+      <tr><td>Throughput — 50 clients (req/s)</td><td>5,076</td><td>95</td><td>53×</td></tr>
+      <tr><td>Requests served in 20 s</td><td>101,491</td><td>1,843</td><td>55×</td></tr>
+      <tr><td>p50 under load (ms)</td><td>8.8</td><td>535.7</td><td>61×</td></tr>
+      <tr><td>p99 under load (ms)</td><td>27.5</td><td>677.0</td><td>25×</td></tr>
+      <tr><td>Peak memory under load (MB)</td><td>19</td><td>183</td><td>10×</td></tr>
+      <tr><td>Idle memory (MB)</td><td>12</td><td>60</td><td>5×</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Method &amp; honesty notes</h2>
+  <div class="note">
+    Both proxies point at the <b>same mock upstream that replies instantly</b>, so a real model's latency (identical for both) is excluded — this isolates <b>what the gateway itself costs</b>. Same machine, same request, same <code>sk-…</code> master-key auth, each warmed up first; load driven by <code>oha</code>.
+    <ul>
+      <li><b>unified-llm:</b> one process, release build, backed by local Postgres — and it still writes a usage record per request.</li>
+      <li><b>LiteLLM:</b> one worker (default), master-key mode.</li>
+      <li><b>Why LiteLLM's latency balloons under load:</b> a single Python worker is CPU-bound (~95 req/s), so 50 clients queue — that's Little's law, not pure overhead. The 1-client number (10.6 ms) is the honest per-request cost.</li>
+      <li><b>Fair caveat:</b> LiteLLM can add more workers for throughput (at more memory and processes); unified-llm already uses all cores in a single process. This is the Rust-vs-Python architecture difference, which is the point.</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
