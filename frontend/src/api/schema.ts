@@ -1324,6 +1324,10 @@ export interface components {
             /** Format: int64 */
             id: number;
             kind: components["schemas"]["ProviderKind"];
+            /** @description Result of the last Test: `true` healthy, `false` failing, `null` never tested */
+            last_test_ok?: boolean | null;
+            /** Format: date-time */
+            last_tested_at?: string | null;
             name: string;
             /** Format: date-time */
             updated_at: string;
@@ -1396,6 +1400,16 @@ export interface components {
          */
         TeamRole: "team_admin" | "member";
         Totals: {
+            /**
+             * Format: int64
+             * @description Requests served from the response cache (no provider call)
+             */
+            cache_hits: number;
+            /**
+             * Format: double
+             * @description Rough dollars those cache hits saved (hits × average billed request cost)
+             */
+            cache_savings: number;
             /** Format: int64 */
             completion_tokens: number;
             /** Format: double */

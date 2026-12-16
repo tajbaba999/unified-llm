@@ -45,7 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatLatency } from "@/lib/format";
+import { formatDateTime, formatLatency } from "@/lib/format";
 import { Can, useCan } from "@/lib/permissions";
 
 const kindLabels: Record<ProviderKind, string> = {
@@ -153,6 +153,7 @@ function Providers() {
               <TableHead>Base URL</TableHead>
               <TableHead>API key</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Health</TableHead>
               {canWrite && <TableHead className="w-0" />}
             </TableRow>
           </TableHeader>
@@ -169,6 +170,9 @@ function Providers() {
                   <Badge variant={provider.enabled ? "secondary" : "outline"}>
                     {provider.enabled ? "Enabled" : "Disabled"}
                   </Badge>
+                </TableCell>
+                <TableCell>
+                  <ProviderHealth provider={provider} />
                 </TableCell>
                 {canWrite && (
                   <TableCell className="flex justify-end gap-1">
@@ -191,6 +195,28 @@ function Providers() {
         </Table>
       )}
     </div>
+  );
+}
+
+function ProviderHealth({ provider }: { provider: Provider }) {
+  const ok = provider.last_test_ok;
+  const title = provider.last_tested_at
+    ? `Last tested ${formatDateTime(provider.last_tested_at)}`
+    : "Never tested";
+  if (ok == null)
+    return (
+      <span className="text-xs text-muted-foreground" title={title}>
+        Untested
+      </span>
+    );
+  return ok ? (
+    <span className="flex items-center gap-1 text-xs text-green-600" title={title}>
+      <CircleCheck className="size-4" /> Healthy
+    </span>
+  ) : (
+    <span className="flex items-center gap-1 text-xs text-red-600" title={title}>
+      <CircleX className="size-4" /> Failing
+    </span>
   );
 }
 

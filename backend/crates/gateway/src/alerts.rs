@@ -1,5 +1,7 @@
-//! Slack alerts when a key's, user's or team's spend crosses 80% and 100% of its budget.
-//! On when `ALERT_WEBHOOK_URL` is a Slack incoming webhook; every alert is also logged.
+//! Slack and/or email alerts when a key's, user's or team's spend crosses 80% and 100% of its
+//! budget. Slack is on when `ALERT_WEBHOOK_URL` is a Slack incoming webhook; email is on when
+//! `ALERT_EMAIL_TO` and `RESEND_API_KEY` are set (sent via Resend's HTTP API). Every alert is
+//! also logged.
 //!
 //! Each crossing alerts once, with no state to keep: spend only rises until a budget reset
 //! or a raised budget brings it back under, which re-arms it. Safe with several instances,
@@ -10,11 +12,28 @@ use std::{sync::LazyLock, time::Duration};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 
-static WEBHOOK: LazyLock<Option<String>> = LazyLock::new(|| {
-    std::env::var("ALERT_WEBHOOK_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
+fn env_nonempty(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+static WEBHOOK: LazyLock<Option<String>> = LazyLock::new(|| env_nonempty("ALERT_WEBHOOK_URL"));
+
+/// Email channel, on when `ALERT_EMAIL_TO` and `RESEND_API_KEY` are set
+static EMAIL: LazyLock<Option<Email>> = LazyLock::new(|| {
+    Some(Email {
+        to: env_nonempty("ALERT_EMAIL_TO")?,
+        api_key: env_nonempty("RESEND_API_KEY")?,
+        from: env_nonempty("ALERT_EMAIL_FROM")
+            .unwrap_or_else(|| "Unified LLM <onboarding@resend.dev>".into()),
+    })
 });
+
+#[derive(Clone)]
+struct Email {
+    to: String,
+    from: String,
+    api_key: String,
+}
 
 const WARN_AT: f64 = 0.8;
 
@@ -81,14 +100,26 @@ fn message(level: &Level, b: &Budget<'_>) -> String {
 pub fn notify(level: Level, b: Budget<'_>) {
     let text = message(&level, &b);
     tracing::warn!("Budget alert: {text}");
-    let Some(url) = WEBHOOK.clone() else {
-        return;
-    };
-    tokio::spawn(async move {
-        if let Err(e) = post(&url, &text).await {
-            tracing::warn!("Sending the budget alert failed: {e}");
-        }
-    });
+    if let Some(url) = WEBHOOK.clone() {
+        let text = text.clone();
+        tokio::spawn(async move {
+            if let Err(e) = post(&url, &text).await {
+                tracing::warn!("Sending the Slack budget alert failed: {e}");
+            }
+        });
+    }
+    if let Some(email) = EMAIL.clone() {
+        let subject = match level {
+            Level::Warning => "Budget warning",
+            Level::Exceeded => "Budget exceeded",
+        };
+        let body = plain(&text);
+        tokio::spawn(async move {
+            if let Err(e) = send_email(&email, subject, &body).await {
+                tracing::warn!("Sending the email budget alert failed: {e}");
+            }
+        });
+    }
 }
 
 /// Slack's incoming-webhook format: `{"text": "..."}`
@@ -97,6 +128,39 @@ async fn post(url: &str, text: &str) -> Result<(), reqwest::Error> {
         .post(url)
         .timeout(Duration::from_secs(10))
         .json(&json!({ "text": text }))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
+}
+
+const RESEND_URL: &str = "https://api.resend.com/emails";
+
+/// Slack markup -> plain text for email: drop the leading `:emoji:` and `*bold*` markers.
+fn plain(text: &str) -> String {
+    let body = match text.strip_prefix(':').and_then(|r| r.split_once(": ")) {
+        Some((_emoji, rest)) => rest,
+        None => text,
+    };
+    body.replace('*', "")
+}
+
+async fn send_email(email: &Email, subject: &str, text: &str) -> Result<(), reqwest::Error> {
+    send_email_to(RESEND_URL, email, subject, text).await
+}
+
+/// Resend's HTTP API: `POST /emails` with a Bearer key and `{from, to, subject, text}`.
+async fn send_email_to(
+    url: &str,
+    email: &Email,
+    subject: &str,
+    text: &str,
+) -> Result<(), reqwest::Error> {
+    reqwest::Client::new()
+        .post(url)
+        .bearer_auth(&email.api_key)
+        .timeout(Duration::from_secs(10))
+        .json(&json!({ "from": email.from, "to": [&email.to], "subject": subject, "text": text }))
         .send()
         .await?
         .error_for_status()?;
@@ -149,6 +213,59 @@ mod tests {
             message(&Level::Exceeded, &b(10.04, resets_at)),
             ":no_entry: Key *prod &lt;!channel&gt;* is over its budget: $10.04 of $10.00. Its \
              requests are blocked until the budget is raised or it resets on Jan 1."
+        );
+    }
+
+    #[test]
+    fn plain_strips_slack_markup() {
+        assert_eq!(
+            plain(":warning: Key *prod* used 81% of its budget: $8.13 of $10.00."),
+            "Key prod used 81% of its budget: $8.13 of $10.00."
+        );
+        assert_eq!(plain("no markup here"), "no markup here");
+    }
+
+    #[tokio::test]
+    async fn posts_email_json_with_auth() {
+        use axum::{Json, Router, http::HeaderMap, routing::post as route_post};
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let app = Router::new().route(
+            "/emails",
+            route_post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                    let auth = headers
+                        .get("authorization")
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_string();
+                    tx.send((auth, body)).await.unwrap();
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let email = Email {
+            to: "ops@acme.com".into(),
+            from: "alerts@acme.com".into(),
+            api_key: "re_123".into(),
+        };
+        send_email_to(
+            &format!("http://{addr}/emails"),
+            &email,
+            "Budget warning",
+            "hi",
+        )
+        .await
+        .unwrap();
+        let (auth, body) = rx.recv().await.unwrap();
+        assert_eq!(auth, "Bearer re_123");
+        assert_eq!(
+            body,
+            json!({ "from": "alerts@acme.com", "to": ["ops@acme.com"],
+                    "subject": "Budget warning", "text": "hi" })
         );
     }
 

@@ -28,6 +28,10 @@ pub struct Totals {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
     pub cost_usd: f64,
+    /// Requests served from the response cache (no provider call)
+    pub cache_hits: i64,
+    /// Rough dollars those cache hits saved (hits × average billed request cost)
+    pub cache_savings: f64,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -97,7 +101,11 @@ pub async fn analytics(
                 count(*) FILTER (WHERE status <> 'success')::int8 AS errors,
                 COALESCE(sum(prompt_tokens), 0)::int8 AS prompt_tokens,
                 COALESCE(sum(completion_tokens), 0)::int8 AS completion_tokens,
-                COALESCE(sum(cost_usd), 0)::float8 AS cost_usd
+                COALESCE(sum(cost_usd), 0)::float8 AS cost_usd,
+                count(*) FILTER (WHERE provider = 'cache')::int8 AS cache_hits,
+                COALESCE(count(*) FILTER (WHERE provider = 'cache')
+                         * avg(cost_usd) FILTER (WHERE provider <> 'cache' AND status = 'success'),
+                         0)::float8 AS cache_savings
          FROM request_events WHERE {WINDOW}"
     ))
     .bind(days)

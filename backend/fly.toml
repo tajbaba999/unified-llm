@@ -1,0 +1,24 @@
+# Backend (Rust API) on Fly.io.
+# Deploy from THIS folder:  cd backend && fly deploy
+app = "unified-llm"
+primary_region = "iad"   # set to the region nearest your Neon database
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8000"
+
+[http_service]
+  internal_port = 8000       # matches EXPOSE 8000 / the default bind
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1   # keeps it warm for the demo; set 0 to save credit
+
+  [[http_service.checks]]
+    method = "get"
+    path = "/api/v1/health"
+    interval = "15s"
+    timeout = "10s"
+    grace_period = "30s"
